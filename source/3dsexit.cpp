@@ -41,7 +41,6 @@ void handleAptHook(APT_HookType hook, void* param)
         case APTHOOK_ONRESTORE:
         case APTHOOK_ONWAKEUP:
             utils3dsApplyCpuLimit();
-            GPU3DS.gameScreenBufferDesync = true;
             menu3dsSetScreenDirty(true, true);
             break;
         default:

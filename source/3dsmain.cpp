@@ -660,8 +660,6 @@ void makeEmulatorMenu(std::vector<SMenuItem>& items, std::vector<SMenuTab>& menu
                     return;
                 }
 
-                // Changing 3D mode can desync top-screen buffers across menu/game.
-                GPU3DS.gameScreenBufferDesync = true;
                 menu3dsMarkTabDirty(TAB_EMULATOR);
                 menu3dsSetScreenDirty(true, true);
             });
@@ -670,7 +668,6 @@ void makeEmulatorMenu(std::vector<SMenuItem>& items, std::vector<SMenuTab>& menu
             AddMenuPicker(items, "  3D Intensity"_s, "Adjusts the strength of the 3D effect."_s, menu3dsMakePickerOptions({"Normal", "Medium", "High"}), static_cast<int>(settings3DS.Intensity3D), DIALOG_TYPE_INFO, true,
                 []( int val ) {
                     if (CheckAndUpdate(settings3DS.Intensity3D, static_cast<Setting::Intensity3D>(val))) {
-                        GPU3DS.gameScreenBufferDesync = true;
                         menu3dsSetScreenDirty();
                     }
                 });
@@ -2491,9 +2488,6 @@ void showMenu() {
 
     // Pause cancels transient achievement toasts.
     ra3dsDropUnlockToast();
-
-    // Avoid flashing the untouched pre-pause buffer on resume.
-    GPU3DS.gameScreenBufferDesync = true;
 
     // Show the last emulated frame, so the paused image matches the emulated state.
     if (impl3dsHasPendingSnesDraw())

@@ -37,6 +37,7 @@ static bool swapBuffer = true;
 static bool gameScreenDirty = true;
 static bool secondScreenDirty = true;
 static bool snesScreenDirty = false;
+static bool topModeChangePending = false;   // set until the next game-screen draw
 static bool isScrolling = false;
 
 static int cheatsActive = 0;
@@ -1371,7 +1372,9 @@ int menu3dsMenuSelectItem(SMenuTab& dialogTab, bool& isDialog, int& currentMenuT
             secondScreenDirty = true;
         }
 
-        gpu3dsSetTopMode();
+        if (gpu3dsSetTopMode()) {
+            topModeChangePending = true;
+        }
 
         float iod = gpu3dsGetIOD();
 
@@ -1391,7 +1394,9 @@ int menu3dsMenuSelectItem(SMenuTab& dialogTab, bool& isDialog, int& currentMenuT
             }
 
             bool drawSnesScreen = snesScreenDirty && session3DS.isRomLoaded;
-            int passes = GPU3DS.gameScreenBufferDesync ? 2 : 1;
+            // Refresh both buffers, except on a top-mode switch.
+            // The splash redraws every frame anyway.
+            int passes = (session3DS.isRomLoaded && !topModeChangePending) ? 2 : 1;
             for (int pass = 0; pass < passes; pass++) {
                 // The SNES targets persist, so only the first pass has to redraw them.
                 bool drawThisPass = drawSnesScreen && pass == 0;
@@ -1411,10 +1416,10 @@ int menu3dsMenuSelectItem(SMenuTab& dialogTab, bool& isDialog, int& currentMenuT
                 gpu3dsFrameEnd();
             }
 
-            GPU3DS.gameScreenBufferDesync = false;
             snesScreenDirty = false;
 
-            gameScreenDirty = impl3dsPauseAnimationRunning();
+            gameScreenDirty = impl3dsPauseAnimationRunning() || topModeChangePending;
+            topModeChangePending = false;
         }
 
         if (secondScreenDirty) {

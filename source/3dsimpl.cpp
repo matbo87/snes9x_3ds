@@ -951,7 +951,6 @@ static void impl3dsReadBackScreenshotFrame(const ScreenshotRegion& screenshotReg
 }
 
 static void impl3dsFinishScreenshot() {
-	GPU3DS.gameScreenBufferDesync = true;
 	menu3dsSetScreenDirty();
     skipNextFpsUpdate = true;
 }
