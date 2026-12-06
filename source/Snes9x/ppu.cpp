@@ -126,6 +126,22 @@ void S9xUpdateHTimer ()
 	}
 }
 
+// Stamps must match CGRAM content, or mode 0 BGs sharing a tile
+// overflow the two cache slots (FF II menu boxes)
+static void S9xRebuildPaletteHashes ()
+{
+	for (int i = 0; i < 16; i++)
+	{
+		GFX.PaletteFrame[i] = 1;
+		for (int bg = 0; bg < 4; bg++)
+			GFX.PaletteFrame4BG[bg][i] = 1;
+	}
+	GFX.PaletteFrame256[0] = 1;
+
+	for (int cgaddr = 0; cgaddr < 256; cgaddr++)
+		S9xUpdatePaletteHashesForCgaddr (cgaddr, 0, IPPU.ScreenColors [cgaddr]);
+}
+
 void S9xFixColourBrightness ()
 {
     //IPPU.XB = mul_brightness [PPU.Brightness];
@@ -140,11 +156,9 @@ void S9xFixColourBrightness ()
 			IPPU.ScreenColors [i] = BUILD_PIXEL (IPPU.Red [i], IPPU.Green [i],
 												 IPPU.Blue [i]);
 		}
-
-		//for (int i = 0; i < 16; i ++)
-		//	GFX.PaletteFrame[i] ++;
-
 	}
+
+	S9xRebuildPaletteHashes ();
 }
 
 /******************************************************************************/
@@ -2641,13 +2655,6 @@ void S9xResetPPU ()
 	IPPU.HDMAPalette4BGMask[3] = 0;
 	IPPU.HDMAPalette16Mask = 0;
 
-	for (int i = 0; i < 16; i++)
-	{
-		GFX.PaletteFrame[i] = 1;
-		for (int bg = 0; bg < 4; bg++)
-			GFX.PaletteFrame4BG[bg][i] = 1;
-	}
-	GFX.PaletteFrame256[0] = 1;
 	ZeroMemory (GFX.VRAMPaletteFrame, 8192 * 16 * 4);
 	IPPU.HiresFlip = 0;
 
@@ -2872,13 +2879,6 @@ void S9xSoftResetPPU ()
 	IPPU.HDMAPalette4BGMask[3] = 0;
 	IPPU.HDMAPalette16Mask = 0;
 
-	for (int i = 0; i < 16; i++)
-	{
-		GFX.PaletteFrame[i] = 1;
-		for (int bg = 0; bg < 4; bg++)
-			GFX.PaletteFrame4BG[bg][i] = 1;
-	}
-	GFX.PaletteFrame256[0] = 1;
 	ZeroMemory (GFX.VRAMPaletteFrame, 8192 * 16 * 4);
 	IPPU.HiresFlip = 0;
 
