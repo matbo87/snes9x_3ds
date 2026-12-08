@@ -87,7 +87,9 @@ void settings3dsResetGameDefaults() {
     memset(settings3DS.LayerEnabled, true, sizeof(settings3DS.LayerEnabled));
     settings3DS.LayerSkipVertexBuild = false;
 
-    settings3DS.EnhancedResolution = Setting::EnhancedResolution::Off;
+    settings3DS.EnhancedResolution = device3DS.isNew3DS
+        ? Setting::EnhancedResolution::Standard
+        : Setting::EnhancedResolution::Off;
     settings3DS.RAEnabled = true;
     settings3DS.RAChallengeIndicators = true;
     settings3DS.RAProgressIndicator = true;

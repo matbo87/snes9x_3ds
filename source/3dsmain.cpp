@@ -938,10 +938,9 @@ const std::vector<SMenuItem>& makeOptionsForInFramePaletteChanges() {
 const std::vector<SMenuItem>& makeOptionsForScreenFilter() {
     static std::vector<SMenuItem> items;
     if (items.empty()) {
-        items.reserve(3);
+        items.reserve(2);
         AddMenuDialogOption(items, static_cast<int>(Setting::ScreenFilter::Sharp), "Sharp"_s, "Crisp pixels"_s);
         AddMenuDialogOption(items, static_cast<int>(Setting::ScreenFilter::Smooth), "Smooth"_s, "Soft edges"_s);
-        AddMenuDialogOption(items, static_cast<int>(Setting::ScreenFilter::Balanced), "Balanced"_s, "Crisp + soft blend"_s);
     }
     return items;
 }
@@ -962,7 +961,7 @@ void makeOptionMenu(std::vector<SMenuItem>& items, std::vector<SMenuTab>& menuTa
                     } 
                 });
     
-    AddMenuPicker(items, "  Scale Filter"_s, "Only affects scaled modes. Sharp can make some pixels look larger than others. Balanced may reduce performance slightly."_s,
+    AddMenuPicker(items, "  Scale Filter"_s, "Only affects scaled modes. Sharp can make some pixels look larger than others. Smooth looks sharper with Enhanced Resolution."_s,
         makeOptionsForScreenFilter(), static_cast<int>(settings3DS.ScreenFilter), DIALOG_TYPE_INFO, true,
         []( int val ) {
             if (CheckAndUpdate(settings3DS.ScreenFilter, static_cast<Setting::ScreenFilter>(val))) {
@@ -1640,7 +1639,7 @@ static void settingsReadWriteGlobalList(BufferedFileWriter& stream, bool writeMo
         config3dsReadWriteBitmask(stream, writeMode, keyBuf, &settings3DS.GlobalButtonHotkeys[i].MappingBitmasks[0]);
     }
 
-    config3dsReadWriteEnum(stream, writeMode, "ScreenFilter=%d\n", &settings3DS.ScreenFilter, 0, 2);
+    config3dsReadWriteEnum(stream, writeMode, "ScreenFilter=%d\n", &settings3DS.ScreenFilter, 0, 1);
 
     config3dsReadWriteEnum(stream, writeMode, "UseGlobalButtonMappings=%d\n", &settings3DS.UseGlobalButtonMappings, 0, 1);
     config3dsReadWriteEnum(stream, writeMode, "UseGlobalTurbo=%d\n", &settings3DS.UseGlobalTurbo, 0, 1);

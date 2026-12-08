@@ -168,6 +168,7 @@ typedef enum
     VBO_SCENE_MODE7_LINE,
     VBO_MODE7_TILE,
     VBO_SCREEN,
+    VBO_SCREEN_STRIP,
     VBO_COUNT,
 } SGPU_VBO_ID;
 

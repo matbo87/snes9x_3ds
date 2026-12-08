@@ -14,6 +14,10 @@
 #define MAX_VERTICES_MODE7_TILE     16388
 
 #define MAX_VERTICES_QUAD           256
+// Sharp bilinear quads per row: long 1px-tall triangles get texcoord errors on HW; 8 measured straight.
+#define SHARP_BILINEAR_SEGMENTS     8
+// Per screen row: (segments + 1) vertex pairs, plus 2 join vertices.
+#define MAX_VERTICES_SCREEN_STRIP   (240 * ((SHARP_BILINEAR_SEGMENTS + 1) * 2 + 2))
 
 #define LAYERS_COUNT 9
 
@@ -57,6 +61,12 @@ typedef struct {
 	u32          Color;
 	u32          Flags;
 } SQuadVertex;
+
+typedef struct {
+    s16          x, y;
+    STexCoord2f  TexCoord;
+    u32          Color;
+} SScreenStripVertex;
 
 typedef struct {
     SVector3i    Position;

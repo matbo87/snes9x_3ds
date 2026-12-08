@@ -217,7 +217,12 @@ bool gpu3dsAllocVertexList(SVertexListInfo *info)
         return false;
 
     list->id = info->id;
-    list->primitive = list->id != VBO_SCREEN ? GPU_GEOMETRY_PRIM : GPU_TRIANGLES;
+    if (list->id == VBO_SCREEN)
+        list->primitive = GPU_TRIANGLES;
+    else if (list->id == VBO_SCREEN_STRIP)
+        list->primitive = GPU_TRIANGLE_STRIP;
+    else
+        list->primitive = GPU_GEOMETRY_PRIM;
     
     AttrInfo_Init(&list->attrInfo);
     
@@ -1099,6 +1104,7 @@ const char* gpu3dsVboIDToString(SGPU_VBO_ID id) {
         case VBO_SCENE_MODE7_LINE:return "vbo m7 line";
         case VBO_MODE7_TILE:      return "vbo m7 tile";
         case VBO_SCREEN:          return "vbo screen";
+        case VBO_SCREEN_STRIP:    return "vbo screen strip";
         default:                  return "invalid";
     }
 }

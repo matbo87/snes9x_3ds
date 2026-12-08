@@ -49,8 +49,7 @@
 namespace Setting {
     enum class ScreenFilter {
         Sharp,      // GPU_NEAREST
-        Smooth,     // GPU_LINEAR
-        Balanced,   // GPU_NEAREST base + low-alpha GPU_LINEAR overlay
+        Smooth,     // GPU_LINEAR; sharp bilinear with Enhanced Resolution
     };
 
     enum class ScreenStretch {

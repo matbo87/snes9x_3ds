@@ -3,7 +3,9 @@
 // and the main emulator core.
 //=============================================================================
 
+#include <algorithm>
 #include <array>
+#include <math.h>
 #include <unistd.h>
 #include <string.h>
 #include <stdio.h>
@@ -174,6 +176,9 @@ bool impl3dsInitialize()
 
 	// background, cover, bezel, ingame, splash, etc.
 	int vbo_screen_size = (int)gpu3dsGetNextPowerOf2(sizeof(SQuadVertex) * MAX_VERTICES_QUAD * 2);
+
+	// Not double-buffered: the sharp bilinear strip is rebuilt only when the mapping changes.
+	int vbo_screen_strip_size = sizeof(SScreenStripVertex) * MAX_VERTICES_SCREEN_STRIP;
 	
 	SVertexListInfo listInfos[] = {
 		{ VBO_SCENE_RECT, vbo_scene_rect_size, sizeof(SRectVertex), 2, { {GPU_SHORT, 2}, {GPU_UNSIGNED_BYTE, 4} } },
@@ -181,6 +186,7 @@ bool impl3dsInitialize()
 		{ VBO_SCENE_MODE7_LINE, vbo_scene_mode7_line_size, sizeof(SMode7LineVertex), 2, { {GPU_SHORT, 2}, {GPU_FLOAT, 2} } },
 		{ VBO_MODE7_TILE, vbo_mode7_tile_size, sizeof(SMode7TileVertex), 1, { {GPU_SHORT, 4} } },
 		{ VBO_SCREEN, vbo_screen_size, sizeof(SQuadVertex), 4, { {GPU_FLOAT, 4}, {GPU_FLOAT, 2}, {GPU_UNSIGNED_BYTE, 4}, {GPU_UNSIGNED_BYTE, 4} } },
+		{ VBO_SCREEN_STRIP, vbo_screen_strip_size, sizeof(SScreenStripVertex), 3, { {GPU_SHORT, 2}, {GPU_FLOAT, 2}, {GPU_UNSIGNED_BYTE, 4} } },
 	};
 
 	bool listAllocated;
@@ -576,8 +582,72 @@ bool impl3dsPauseAnimationRunning() {
 	return pauseAnimationStartedAt && osGetTime() - pauseAnimationStartedAt < PAUSE_ANIMATION_DURATION_MS;
 }
 
+// Enhanced Resolution on is horizontal 2x prescale; the strip adds vertical 2x prescale
+static const float SHARP_BILINEAR_PRESCALE = 2.0f;
+
+// The strip persists across frames. A zero count selects the plain quad.
+static int impl3dsBuildSharpBilinearStrip(const GameScreenViewport &vp, int srcY0, int srcY1)
+{
+	// Wide mode keeps viewport coordinates in 400px space on an 800px framebuffer.
+	int physicalPerUnit = (settings3DS.GameScreen == GFX_TOP && GPU3DS.topMode == TOP_MODE_WIDE) ? 2 : 1;
+	static int key[8] = {0};
+	static int builtCount = 0;
+	int newKey[8] = { vp.sx0, vp.sy0, vp.sx1, vp.sy1, srcY0, srcY1, GPU3DSExt.renderWidth, physicalPerUnit };
+	if (memcmp(key, newKey, sizeof(key)) == 0)
+		return builtCount;
+	memcpy(key, newKey, sizeof(key));
+	builtCount = 0;
+
+	int rows = vp.sy1 - vp.sy0;
+	float srcPerRow = static_cast<float>(srcY1 - srcY0) / rows;
+	int rowVertices = (SHARP_BILINEAR_SEGMENTS + 1) * 2;
+	int count = rows * rowVertices + (rows - 1) * 2;
+	if (srcPerRow >= 1.0f || count > MAX_VERTICES_SCREEN_STRIP)
+		return 0;
+
+	SVertexList *list = &GPU3DS.vertices[VBO_SCREEN_STRIP];
+	SScreenStripVertex *v = (SScreenStripVertex *) list->data;
+
+	// Exact mapping as with a real prescale; inset only enough to keep outer pixel centres off the border.
+	float texelsPerPixel = static_cast<float>(GPU3DSExt.renderWidth) / ((vp.sx1 - vp.sx0) * physicalPerUnit);
+	float insetX = std::max(0.0f, 0.5f - 0.5f * texelsPerPixel);
+	float tx0 = insetX;
+	float tx1 = GPU3DSExt.renderWidth - insetX;
+
+	for (int r = 0; r < rows; r++) {
+		float src = srcY0 + (r + 0.5f) * srcPerRow;
+		float edge = floorf(src + 0.5f);
+		float offset = (src - edge) * SHARP_BILINEAR_PRESCALE;
+		float ty = edge + std::min(std::max(offset, -0.5f), 0.5f);
+		// Outer rows stay flat to avoid border bleed.
+		ty = std::min(std::max(ty, srcY0 + 0.5f), srcY1 - 0.5f);
+
+		s16 y0 = vp.sy0 + r;
+		s16 y1 = y0 + 1;
+
+		// Two repeated vertices (zero-area triangles) join rows and keep the strip parity.
+		if (r > 0) {
+			v[0] = v[-1];
+			v[1] = { static_cast<s16>(vp.sx0), y1, {tx0, ty}, 0 };
+			v += 2;
+		}
+
+		// Bottom/top pairs keep the winding of gpu3dsAddQuadVertexes.
+		for (int k = 0; k <= SHARP_BILINEAR_SEGMENTS; k++) {
+			s16 x = vp.sx0 + ((vp.sx1 - vp.sx0) * k + SHARP_BILINEAR_SEGMENTS / 2) / SHARP_BILINEAR_SEGMENTS;
+			float tx = tx0 + (tx1 - tx0) * (x - vp.sx0) / (vp.sx1 - vp.sx0);
+			v[0] = { x, y1, {tx, ty}, 0 };
+			v[1] = { x, y0, {tx, ty}, 0 };
+			v += 2;
+		}
+	}
+
+	builtCount = count;
+	return count;
+}
+
 static void impl3dsSceneRenderEye(bool firstFrame, bool paused, float pauseProgress, SVertexList *list,
-	const GameScreenViewport &gameScreenViewport, bool drawBackground, bool balancedFilterEnabled, float xOffset,
+	const GameScreenViewport &gameScreenViewport, bool drawBackground, int stripCount, float xOffset,
 	bool drawOverlays = true) {
 
 	gpu3dsSetDefaultRenderState(SPROGRAM_SCREEN, false);
@@ -587,36 +657,18 @@ static void impl3dsSceneRenderEye(bool firstFrame, bool paused, float pauseProgr
 		img3dsDrawBackground(UI_BG_GAME, paused, xOffset);
 	}
 
-	gpu3dsAddSimpleQuadVertexes(
-		gameScreenViewport.sx0, gameScreenViewport.sy0, gameScreenViewport.sx1, gameScreenViewport.sy1,
-		gameScreenViewport.tx0, gameScreenViewport.ty0,
-		gameScreenViewport.tx1, gameScreenViewport.ty1, 0);
-
 	GPU3DS.currentRenderState.textureEnv = TEX_ENV_REPLACE_TEXTURE0;
 	GPU3DS.currentRenderState.textureBind = SNES_MAIN;
 
-	gpu3dsDraw(list, NULL, list->count);
-
-	if (balancedFilterEnabled) {
+	if (stripCount > 0) {
+		gpu3dsDraw(&GPU3DS.vertices[VBO_SCREEN_STRIP], NULL, stripCount, 0);
+	} else {
 		gpu3dsAddSimpleQuadVertexes(
 			gameScreenViewport.sx0, gameScreenViewport.sy0, gameScreenViewport.sx1, gameScreenViewport.sy1,
-			gameScreenViewport.tx0, gameScreenViewport.ty0, gameScreenViewport.tx1, gameScreenViewport.ty1, 0, 0xFFFFFF88);
-
-		// Temporarily switch to linear sampling for the blend pass.
-		C3D_TexSetFilter(&GPU3DS.textures[SNES_MAIN].tex, GPU_LINEAR, GPU_LINEAR);
-		C3D_TexBind(0, &GPU3DS.textures[SNES_MAIN].tex);
-
-		GPU3DS.currentRenderState.textureEnv = TEX_ENV_REPLACE_TEXTURE0_VERTEX_ALPHA;
-		GPU3DS.currentRenderState.textureBind = SNES_MAIN;
-		GPU3DS.currentRenderState.alphaBlending = ALPHA_BLENDING_ENABLED;
+			gameScreenViewport.tx0, gameScreenViewport.ty0,
+			gameScreenViewport.tx1, gameScreenViewport.ty1, 0);
 
 		gpu3dsDraw(list, NULL, list->count);
-
-		// Restore nearest sampling for subsequent draws in balanced mode.
-		C3D_TexSetFilter(&GPU3DS.textures[SNES_MAIN].tex, GPU_NEAREST, GPU_NEAREST);
-		C3D_TexBind(0, &GPU3DS.textures[SNES_MAIN].tex);
-		GPU3DS.currentRenderState.alphaBlending = ALPHA_BLENDING_DISABLED;
-		GPU3DS.currentRenderState.textureEnv = TEX_ENV_REPLACE_TEXTURE0;
 	}
 
 	if (gameScreenViewport.cHeight == SNES_HEIGHT_EXTENDED) {
@@ -666,7 +718,7 @@ void impl3dsSceneRender(bool firstFrame, bool paused, const ScreenshotRegion* sc
         gameScreenViewport.ty1 = static_cast<float>(PPU.ScreenHeight);
 
         GPU3DS.activeSide = GFX_LEFT;
-        impl3dsSceneRenderEye(firstFrame, paused, pauseProgress, list, gameScreenViewport, false, false, 0.0f, false);
+        impl3dsSceneRenderEye(firstFrame, paused, pauseProgress, list, gameScreenViewport, false, 0, 0.0f, false);
 		
         return;
     }
@@ -736,22 +788,27 @@ void impl3dsSceneRender(bool firstFrame, bool paused, const ScreenshotRegion* sc
 	float iod = gpu3dsGetIOD();
 	bool renderRightEye = iod != 0.0f;
 
-	bool balancedFilterEnabled =
-		settings3DS.ScreenFilter == Setting::ScreenFilter::Balanced &&
-		(settings3DS.ScreenStretch != Setting::ScreenStretch::None || settings3DS.Overscan);
+	bool imageScaled = settings3DS.ScreenStretch != Setting::ScreenStretch::None || settings3DS.Overscan;
+
+	int stripCount = 0;
+	if (imageScaled && settings3DS.ScreenFilter == Setting::ScreenFilter::Smooth && GPU3DSExt.renderWidth == 512) {
+		stripCount = impl3dsBuildSharpBilinearStrip(gameScreenViewport, cropTopSource, PPU.ScreenHeight - cropBottomSource);
+	}
 
 	if (drawBackground) {
 		gpu3dsClearScreen(settings3DS.GameScreen, renderRightEye);
 	}
 
 	GPU3DS.activeSide = GFX_LEFT;
-	impl3dsSceneRenderEye(firstFrame, paused, pauseProgress, list, gameScreenViewport, drawBackground, balancedFilterEnabled, -iod);
+	impl3dsSceneRenderEye(firstFrame, paused, pauseProgress, list, gameScreenViewport, drawBackground,
+		stripCount, -iod);
 
 	if (renderRightEye) {
 		GPU3DS.activeSide = GFX_RIGHT;
 		GPU3DS.appliedRenderState.target = TARGET_UNSET;
 
-		impl3dsSceneRenderEye(firstFrame, paused, pauseProgress, list, gameScreenViewport, drawBackground, balancedFilterEnabled, iod);
+		impl3dsSceneRenderEye(firstFrame, paused, pauseProgress, list, gameScreenViewport, drawBackground,
+			stripCount, iod);
 
 		GPU3DS.activeSide = GFX_LEFT;
 	}
@@ -940,6 +997,8 @@ static void impl3dsReadBackScreenshotFrame(const ScreenshotRegion& screenshotReg
 	impl3dsSceneRender(true, false, &screenshotRegion);
 	gpu3dsFrameEnd();
 	GPU3DS.screenshotScale = 0.0f;
+	// SNES_MAIN may still have the screenshot filter.
+	gpu3dsInvalidateTextureBind();
 
 	gpu3dsWaitForRenderQueue();
 
