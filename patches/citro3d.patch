@@ -104,3 +104,12 @@ index ac4b36e..b59f31a 100644
  	for (i = 0; i < C3D_IVUNIF_COUNT; i ++)
  		C3D_IVUnifDirty[type][i] = C3D_IVUnifDirty[type][i] || C3Di_IVUnifEverDirty[type][i];
  }
+diff --git a/source/texture.c b/source/texture.c
+--- a/source/texture.c
++++ b/source/texture.c
+@@ -228,3 +228,4 @@
+ 
+-	if (unitId > 0 && C3D_TexGetType(tex) != GPU_TEX_2D)
++	// NULL unbinds units 1 and 2 too (devkitPro/citro3d#74)
++	if (unitId > 0 && tex && C3D_TexGetType(tex) != GPU_TEX_2D)
+ 		return;

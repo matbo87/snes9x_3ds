@@ -23,7 +23,6 @@
 #include "3dsfiles.h"
 #include "3dssave.h"
 
-#define UI_TEX_COUNT 5
 #define BEZEL_INNER_WIDTH 320
 #define BEZEL_INNER_HEIGHT 239
 #define WIDTH_SCALE 1 / BEZEL_INNER_WIDTH
@@ -46,7 +45,7 @@ typedef struct {
 
 // Thumbnail caches: current "TMB1", legacy "IMGZ".
 
-Tex3DS_Texture textureInfo[UI_TEX_COUNT];
+static Tex3DS_Texture textureInfo[UI_CRT_MASK - UI_TEXTURE_START + 1];
 
 typedef struct {
     Tex3DS_SubTexture subTex;
@@ -59,8 +58,8 @@ typedef struct {
 } AssetState;
 
 // bezel, border, cover — metadata only, VRAM lives in GPU3DS.textures.
-// The t3x assets (UI_SPLASH, UI_PAUSE) have no per-game override, so no state.
-static AssetState assetState[UI_TEX_COUNT - 2];
+// The t3x assets after UI_BG_SECOND have no per-game override, so no state.
+static AssetState assetState[UI_BG_SECOND - UI_TEXTURE_START + 1];
 
 static ImageCacheReader thumbReader;
 
@@ -183,7 +182,8 @@ bool img3dsAllocVramTextures() {
 
     const struct { SGPU_TEXTURE_ID id; const char* path; } t3xAssets[] = {
         { UI_SPLASH, "romfs:/gfx/splash.t3x" },
-        { UI_PAUSE,  "romfs:/gfx/pause.t3x"  }
+        { UI_PAUSE,  "romfs:/gfx/pause.t3x"  },
+        { UI_CRT_MASK, "romfs:/gfx/crt_mask.t3x" }
     };
 
     for (const auto& asset : t3xAssets) {
@@ -199,6 +199,8 @@ bool img3dsAllocVramTextures() {
         if (!textureInfo[idx]) return false;
 
         img3dsInitTexture(texture, asset.id);
+        if (asset.id == UI_CRT_MASK)
+            C3D_TexSetWrap(&texture->tex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
     }
 
     {
@@ -588,12 +590,19 @@ void img3dsDrawSplash(SGPU_TEXTURE_ID textureId, bool renderRightEye, float xOff
     }
 }
 
+static bool img3dsIsAssetActive(SGPU_TEXTURE_ID textureId, const AssetDrawContext& ctx) {
+    int idx = textureId - UI_TEXTURE_START;
+    return ctx.displayMode != Setting::AssetMode::None
+        && (ctx.displayMode != Setting::AssetMode::CustomOnly || assetState[idx].customIsActive);
+}
+
+bool img3dsIsGameOverlayActive() {
+    return img3dsIsAssetActive(UI_OVERLAY, getAssetDrawContext(UI_OVERLAY));
+}
+
 bool img3dsDrawAsset(SGPU_TEXTURE_ID textureId, const AssetDrawContext& ctx, float scaleX, float scaleY, bool forceAlphaBlending, float xOffset) {
     int idx = textureId - UI_TEXTURE_START;
-    bool assetIsInactive = ctx.displayMode == Setting::AssetMode::None
-        || (ctx.displayMode == Setting::AssetMode::CustomOnly && !assetState[idx].customIsActive);
-
-    if (assetIsInactive) {
+    if (!img3dsIsAssetActive(textureId, ctx)) {
         return false;
     }
 
@@ -926,9 +935,7 @@ bool img3dsInitialize() {
         img3dsSetDefaultSources();
 
         // load default PNGs into VRAM
-        for (int i = 0; i < UI_TEX_COUNT - 1; i++) {
-            if (SGPU_TEXTURE_ID(i + UI_TEXTURE_START) == UI_SPLASH) continue;
-            
+        for (int i = 0; i <= UI_BG_SECOND - UI_TEXTURE_START; i++) {
             if (img3dsLoadPngToVram(SGPU_TEXTURE_ID(i + UI_TEXTURE_START), assetState[i].defaultSrc)) {
                 assetState[i].defaultDim = assetState[i].activeDim;
             }
@@ -941,10 +948,11 @@ bool img3dsInitialize() {
 }
 
 void img3dsFinalize() {
-    int splashIdx = UI_SPLASH - UI_TEXTURE_START;
-    if (textureInfo[splashIdx]) {
-        Tex3DS_TextureFree(textureInfo[splashIdx]);
-        textureInfo[splashIdx] = NULL;
+    for (auto &info : textureInfo) {
+        if (info) {
+            Tex3DS_TextureFree(info);
+            info = NULL;
+        }
     }
 
     log3dsWrite("dealloc thumb pixel buffer and index table");

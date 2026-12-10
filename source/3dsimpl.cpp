@@ -186,7 +186,7 @@ bool impl3dsInitialize()
 		{ VBO_SCENE_MODE7_LINE, vbo_scene_mode7_line_size, sizeof(SMode7LineVertex), 2, { {GPU_SHORT, 2}, {GPU_FLOAT, 2} } },
 		{ VBO_MODE7_TILE, vbo_mode7_tile_size, sizeof(SMode7TileVertex), 1, { {GPU_SHORT, 4} } },
 		{ VBO_SCREEN, vbo_screen_size, sizeof(SQuadVertex), 4, { {GPU_FLOAT, 4}, {GPU_FLOAT, 2}, {GPU_UNSIGNED_BYTE, 4}, {GPU_UNSIGNED_BYTE, 4} } },
-		{ VBO_SCREEN_STRIP, vbo_screen_strip_size, sizeof(SScreenStripVertex), 3, { {GPU_SHORT, 2}, {GPU_FLOAT, 2}, {GPU_UNSIGNED_BYTE, 4} } },
+		{ VBO_SCREEN_STRIP, vbo_screen_strip_size, sizeof(SScreenStripVertex), 3, { {GPU_SHORT, 2}, {GPU_FLOAT, 4}, {GPU_UNSIGNED_BYTE, 4} } },
 	};
 
 	bool listAllocated;
@@ -585,60 +585,141 @@ bool impl3dsPauseAnimationRunning() {
 // Enhanced Resolution on is horizontal 2x prescale; the strip adds vertical 2x prescale
 static const float SHARP_BILINEAR_PRESCALE = 2.0f;
 
-// The strip persists across frames. A zero count selects the plain quad.
-static int impl3dsBuildSharpBilinearStrip(const GameScreenViewport &vp, int srcY0, int srcY1)
+// Inverse perspective projection of an untilted spherical tube with a 4:3 face.
+static float impl3dsCrtSampleScale(float u, float v, float strength)
 {
+	const float radius = 2.0f;
+	const float distance = 1.5f;
+	// Fit the projected vertical diameter to the viewport.
+	const float fit = 0.9714492f;
+	float p = fit * sqrtf(u * u + (0.75f * v) * (0.75f * v));
+	float scale = fit;
+
+	if (p != 0.0f) {
+		float rd = radius * distance;
+		float tanHalfAngle = p * distance / (rd + sqrtf(rd * rd - p * p * distance * (distance + 2.0f * radius)));
+		scale *= (2.0f * radius) * atanf(tanHalfAngle) / p;
+	}
+
+	return 1.0f + strength * (scale - 1.0f);
+}
+
+static float impl3dsStripTextureY(float src, int first, int end, bool sharpBilinear)
+{
+	if (sharpBilinear) {
+		float edge = floorf(src + 0.5f);
+		float offset = (src - edge) * SHARP_BILINEAR_PRESCALE;
+		src = edge + std::min(std::max(offset, -0.5f), 0.5f);
+	}
+	// Outer rows stay flat to avoid border bleed.
+	return std::min(std::max(src, first + 0.5f), end - 0.5f);
+}
+
+static u32 impl3dsSaturationAlpha(int saturation)
+{
+	return u32(saturation * 0.1f * 255.0f + 0.5f);
+}
+
+// The strip persists across frames. A zero count selects the plain quad.
+static int impl3dsBuildScreenStrip(const GameScreenViewport &vp, int srcY0, int srcY1, bool sharpBilinear)
+{
+	using Setting::CrtCurvature;
+	CrtCurvature preset = settings3DS.CrtCurvature;
+	bool curved = preset != CrtCurvature::Off;
+	int scanlines = curved ? settings3DS.ScanlineIntensity : 0;
+	int vignette = curved ? settings3DS.CrtVignette : 0;
+	int saturation = settings3DS.Saturation;
 	// Wide mode keeps viewport coordinates in 400px space on an 800px framebuffer.
 	int physicalPerUnit = (settings3DS.GameScreen == GFX_TOP && GPU3DS.topMode == TOP_MODE_WIDE) ? 2 : 1;
-	static int key[8] = {0};
+
+	int newKey[] = { vp.sx0, vp.sy0, vp.sx1, vp.sy1, srcY0, srcY1, GPU3DSExt.renderWidth, physicalPerUnit,
+		static_cast<int>(preset), sharpBilinear, scanlines, saturation, vignette };
+	static decltype(newKey) key{};
 	static int builtCount = 0;
-	int newKey[8] = { vp.sx0, vp.sy0, vp.sx1, vp.sy1, srcY0, srcY1, GPU3DSExt.renderWidth, physicalPerUnit };
 	if (memcmp(key, newKey, sizeof(key)) == 0)
 		return builtCount;
 	memcpy(key, newKey, sizeof(key));
 	builtCount = 0;
 
 	int rows = vp.sy1 - vp.sy0;
+	int width = vp.sx1 - vp.sx0;
 	float srcPerRow = static_cast<float>(srcY1 - srcY0) / rows;
 	int rowVertices = (SHARP_BILINEAR_SEGMENTS + 1) * 2;
 	int count = rows * rowVertices + (rows - 1) * 2;
-	if (srcPerRow >= 1.0f || count > MAX_VERTICES_SCREEN_STRIP)
+	if ((!curved && srcPerRow >= 1.0f) || count > MAX_VERTICES_SCREEN_STRIP)
 		return 0;
 
-	SVertexList *list = &GPU3DS.vertices[VBO_SCREEN_STRIP];
-	SScreenStripVertex *v = (SScreenStripVertex *) list->data;
-
 	// Exact mapping as with a real prescale; inset only enough to keep outer pixel centres off the border.
-	float texelsPerPixel = static_cast<float>(GPU3DSExt.renderWidth) / ((vp.sx1 - vp.sx0) * physicalPerUnit);
+	float texelsPerPixel = static_cast<float>(GPU3DSExt.renderWidth) / (width * physicalPerUnit);
 	float insetX = std::max(0.0f, 0.5f - 0.5f * texelsPerPixel);
 	float tx0 = insetX;
 	float tx1 = GPU3DSExt.renderWidth - insetX;
 
+	static const float curvatureStrength[] = { 0.0f, 0.5f, 1.0f, 2.0f };
+	float strength = curvatureStrength[static_cast<int>(preset)];
+	const C3D_Tex &mask = GPU3DS.textures[UI_CRT_MASK].tex;
+	// The outermost mask texel is transparent so clamped samples stay outside the aperture.
+	float maskSpanX = 1.0f - 1.0f / mask.width;
+	float maskSpanY = 1.0f - 1.0f / mask.height;
+	float vignetteCorner = vignette * 0.1f;
+	u32 saturationAlpha = impl3dsSaturationAlpha(saturation) << 24;
+
+	SScreenStripVertex *v = (SScreenStripVertex *) GPU3DS.vertices[VBO_SCREEN_STRIP].data;
 	for (int r = 0; r < rows; r++) {
-		float src = srcY0 + (r + 0.5f) * srcPerRow;
-		float edge = floorf(src + 0.5f);
-		float offset = (src - edge) * SHARP_BILINEAR_PRESCALE;
-		float ty = edge + std::min(std::max(offset, -0.5f), 0.5f);
-		// Outer rows stay flat to avoid border bleed.
-		ty = std::min(std::max(ty, srcY0 + 0.5f), srcY1 - 0.5f);
+		float yCenter = (r + 0.5f) / rows - 0.5f;
+		float flatTy = 0.0f;
+		int margin = 0;
+		if (curved) {
+			// Two fixed-point steps toward u * scale(u) = 0.5, then two pixels of slack for texel clamping.
+			float side = 0.5f / impl3dsCrtSampleScale(0.5f, yCenter, strength);
+			side = 0.5f / impl3dsCrtSampleScale(side, yCenter, strength);
+			margin = std::max(0, int((0.5f - side) * width) - 2);
+		} else {
+			flatTy = impl3dsStripTextureY(srcY0 + (r + 0.5f) * srcPerRow, srcY0, srcY1, sharpBilinear);
+		}
 
 		s16 y0 = vp.sy0 + r;
 		s16 y1 = y0 + 1;
+		// Match the flat scanline overlay's RGBA4 opacity before applying the aperture mask.
+		float rowBrightness = ((r & 1) ? 255 - 17 * scanlines : 255) / 255.0f;
 
-		// Two repeated vertices (zero-area triangles) join rows and keep the strip parity.
-		if (r > 0) {
-			v[0] = v[-1];
-			v[1] = { static_cast<s16>(vp.sx0), y1, {tx0, ty}, 0 };
+		SScreenStripVertex *join = v;
+		if (r > 0)
 			v += 2;
-		}
 
 		// Bottom/top pairs keep the winding of gpu3dsAddQuadVertexes.
 		for (int k = 0; k <= SHARP_BILINEAR_SEGMENTS; k++) {
-			s16 x = vp.sx0 + ((vp.sx1 - vp.sx0) * k + SHARP_BILINEAR_SEGMENTS / 2) / SHARP_BILINEAR_SEGMENTS;
-			float tx = tx0 + (tx1 - tx0) * (x - vp.sx0) / (vp.sx1 - vp.sx0);
-			v[0] = { x, y1, {tx, ty}, 0 };
-			v[1] = { x, y0, {tx, ty}, 0 };
+			s16 x = vp.sx0 + margin + ((width - 2 * margin) * k + SHARP_BILINEAR_SEGMENTS / 2) / SHARP_BILINEAR_SEGMENTS;
+			float tx, ty;
+			STexCoord2f maskCoord = {};
+			float brightness = rowBrightness;
+			if (curved) {
+				float u = float(x - vp.sx0) / width - 0.5f;
+				float scale = impl3dsCrtSampleScale(u, yCenter, strength);
+				float tubeX = 2.0f * u * scale;
+				float tubeY = 2.0f * yCenter * scale;
+				tx = tx0 + (tx1 - tx0) * (0.5f + u * scale);
+				tx = std::min(std::max(tx, 0.5f), GPU3DSExt.renderWidth - 0.5f);
+				ty = impl3dsStripTextureY(srcY0 + (0.5f + yCenter * scale) * (srcY1 - srcY0), srcY0, srcY1, sharpBilinear);
+				maskCoord = { fabsf(tubeX) * maskSpanX, fabsf(tubeY) * maskSpanY };
+				if (vignette) {
+					// Squared distance on the 4:3 tube face is 1 at the corners.
+					float distSq = (16.0f * tubeX * tubeX + 9.0f * tubeY * tubeY) / 25.0f;
+					brightness *= std::max(1.0f - vignetteCorner * distSq, 0.0f);
+				}
+			} else {
+				tx = tx0 + (tx1 - tx0) * (x - vp.sx0) / width;
+				ty = flatTy;
+			}
+			u32 color = u32(brightness * 255.0f + 0.5f) * 0x010101u | saturationAlpha;
+			v[0] = { x, y1, {tx, ty}, maskCoord, color };
+			v[1] = { x, y0, {tx, ty}, maskCoord, color };
 			v += 2;
+		}
+		// Duplicate the actual endpoints so the row join has zero area.
+		if (r > 0) {
+			join[0] = join[-1];
+			join[1] = join[2];
 		}
 	}
 
@@ -647,7 +728,7 @@ static int impl3dsBuildSharpBilinearStrip(const GameScreenViewport &vp, int srcY
 }
 
 static void impl3dsSceneRenderEye(bool firstFrame, bool paused, float pauseProgress, SVertexList *list,
-	const GameScreenViewport &gameScreenViewport, bool drawBackground, int stripCount, float xOffset,
+	const GameScreenViewport &gameScreenViewport, bool drawBackground, int stripCount, int saturation, float xOffset,
 	bool drawOverlays = true) {
 
 	gpu3dsSetDefaultRenderState(SPROGRAM_SCREEN, false);
@@ -657,21 +738,42 @@ static void impl3dsSceneRenderEye(bool firstFrame, bool paused, float pauseProgr
 		img3dsDrawBackground(UI_BG_GAME, paused, xOffset);
 	}
 
-	GPU3DS.currentRenderState.textureEnv = TEX_ENV_REPLACE_TEXTURE0;
+	bool curved = stripCount > 0 && settings3DS.CrtCurvature != Setting::CrtCurvature::Off;
+
+	// With an overlay, fill around the curved picture with black instead of the background.
+	if (curved && drawBackground && drawOverlays && img3dsIsGameOverlayActive()) {
+		gpu3dsAddQuadRect(gameScreenViewport.sx0, gameScreenViewport.sy0,
+			gameScreenViewport.sx1, gameScreenViewport.sy1, 0, 0, 0, 0xff);
+		GPU3DS.currentRenderState.textureEnv = TEX_ENV_REPLACE_COLOR;
+		gpu3dsDraw(list, NULL, list->count);
+	}
+
+	// Flat saturation needs no mask because blending is disabled.
+	bool saturate = saturation > 0;
+	GPU3DS.currentRenderState.textureEnv = curved || saturate ? TEX_ENV_SCREEN_COLOR : TEX_ENV_REPLACE_TEXTURE0;
 	GPU3DS.currentRenderState.textureBind = SNES_MAIN;
 
 	if (stripCount > 0) {
+		if (curved) {
+			gpu3dsBindTexture(UI_CRT_MASK, 1);
+			GPU3DS.currentRenderState.alphaBlending = ALPHA_BLENDING_ENABLED;
+		}
 		gpu3dsDraw(&GPU3DS.vertices[VBO_SCREEN_STRIP], NULL, stripCount, 0);
+		if (curved) {
+			gpu3dsBindTexture(TEX_UNSET, 1);
+			GPU3DS.currentRenderState.alphaBlending = ALPHA_BLENDING_DISABLED;
+		}
 	} else {
 		gpu3dsAddSimpleQuadVertexes(
 			gameScreenViewport.sx0, gameScreenViewport.sy0, gameScreenViewport.sx1, gameScreenViewport.sy1,
 			gameScreenViewport.tx0, gameScreenViewport.ty0,
-			gameScreenViewport.tx1, gameScreenViewport.ty1, 0);
+			gameScreenViewport.tx1, gameScreenViewport.ty1, 0, 0xFFFFFF00 | impl3dsSaturationAlpha(saturation));
 
 		gpu3dsDraw(list, NULL, list->count);
 	}
+	GPU3DS.currentRenderState.textureEnv = TEX_ENV_REPLACE_TEXTURE0;
 
-	if (gameScreenViewport.cHeight == SNES_HEIGHT_EXTENDED) {
+	if (!curved && gameScreenViewport.cHeight == SNES_HEIGHT_EXTENDED) {
 		// mask the bottom pixel row for games with extended height by drawing a 1px black bar
     	// without this, game background would be visible below the 239px game screen
 		gpu3dsAddQuadRect(gameScreenViewport.sx0, 239, gameScreenViewport.sx1, 240, 0, 0, 0, 0xff);
@@ -680,10 +782,12 @@ static void impl3dsSceneRenderEye(bool firstFrame, bool paused, float pauseProgr
 	}
 
 	if (drawOverlays) {
-		img3dsDrawScanlines(
-			gameScreenViewport.sx0, gameScreenViewport.sy0,
-			gameScreenViewport.sx1, gameScreenViewport.sy1,
-			gameScreenViewport.sWidth, gameScreenViewport.cHeight);
+		if (!curved) {
+			img3dsDrawScanlines(
+				gameScreenViewport.sx0, gameScreenViewport.sy0,
+				gameScreenViewport.sx1, gameScreenViewport.sy1,
+				gameScreenViewport.sWidth, gameScreenViewport.cHeight);
+		}
 
 		img3dsDrawGameOverlay(UI_OVERLAY, gameScreenViewport.sWidth, gameScreenViewport.cHeight);
 
@@ -718,7 +822,8 @@ void impl3dsSceneRender(bool firstFrame, bool paused, const ScreenshotRegion* sc
         gameScreenViewport.ty1 = static_cast<float>(PPU.ScreenHeight);
 
         GPU3DS.activeSide = GFX_LEFT;
-        impl3dsSceneRenderEye(firstFrame, paused, pauseProgress, list, gameScreenViewport, false, 0, 0.0f, false);
+        // Capture the game before CRT effects and overlays.
+        impl3dsSceneRenderEye(firstFrame, paused, pauseProgress, list, gameScreenViewport, false, 0, 0, 0.0f, false);
 		
         return;
     }
@@ -788,27 +893,28 @@ void impl3dsSceneRender(bool firstFrame, bool paused, const ScreenshotRegion* sc
 	float iod = gpu3dsGetIOD();
 	bool renderRightEye = iod != 0.0f;
 
-	bool imageScaled = settings3DS.ScreenStretch != Setting::ScreenStretch::None || settings3DS.Overscan;
+	bool curved = settings3DS.CrtCurvature != Setting::CrtCurvature::Off;
 
 	int stripCount = 0;
-	if (imageScaled && settings3DS.ScreenFilter == Setting::ScreenFilter::Smooth && GPU3DSExt.renderWidth == 512) {
-		stripCount = impl3dsBuildSharpBilinearStrip(gameScreenViewport, cropTopSource, PPU.ScreenHeight - cropBottomSource);
+	bool sharpBilinear = settings3dsIsImageScaled() && settings3DS.ScreenFilter == Setting::ScreenFilter::Smooth && GPU3DSExt.renderWidth == 512;
+	if (curved || sharpBilinear) {
+		stripCount = impl3dsBuildScreenStrip(gameScreenViewport, cropTopSource, PPU.ScreenHeight - cropBottomSource, sharpBilinear);
 	}
 
-	if (drawBackground) {
+	if (drawBackground || curved) {
 		gpu3dsClearScreen(settings3DS.GameScreen, renderRightEye);
 	}
 
 	GPU3DS.activeSide = GFX_LEFT;
 	impl3dsSceneRenderEye(firstFrame, paused, pauseProgress, list, gameScreenViewport, drawBackground,
-		stripCount, -iod);
+		stripCount, settings3DS.Saturation, -iod);
 
 	if (renderRightEye) {
 		GPU3DS.activeSide = GFX_RIGHT;
 		GPU3DS.appliedRenderState.target = TARGET_UNSET;
 
 		impl3dsSceneRenderEye(firstFrame, paused, pauseProgress, list, gameScreenViewport, drawBackground,
-			stripCount, iod);
+			stripCount, settings3DS.Saturation, iod);
 
 		GPU3DS.activeSide = GFX_LEFT;
 	}

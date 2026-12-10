@@ -945,6 +945,18 @@ const std::vector<SMenuItem>& makeOptionsForScreenFilter() {
     return items;
 }
 
+static const std::vector<SMenuItem>& makeOptionsForCrtCurvature() {
+    static std::vector<SMenuItem> items;
+    if (items.empty()) {
+        using Setting::CrtCurvature;
+        AddMenuDialogOption(items, static_cast<int>(CrtCurvature::Off), "Off"_s);
+        AddMenuDialogOption(items, static_cast<int>(CrtCurvature::Mild), "Mild"_s);
+        AddMenuDialogOption(items, static_cast<int>(CrtCurvature::Standard), "Standard"_s);
+        AddMenuDialogOption(items, static_cast<int>(CrtCurvature::Strong), "Strong"_s);
+    }
+    return items;
+}
+
 void makeOptionMenu(std::vector<SMenuItem>& items, std::vector<SMenuTab>& menuTabs, int& currentMenuTab) {
     items.clear();
 
@@ -961,16 +973,36 @@ void makeOptionMenu(std::vector<SMenuItem>& items, std::vector<SMenuTab>& menuTa
                     } 
                 });
     
-    AddMenuPicker(items, "  Scale Filter"_s, "Only affects scaled modes. Sharp can make some pixels look larger than others. Smooth looks sharper with Enhanced Resolution."_s,
+    AddMenuPicker(items, "  Scale Filter"_s, "Applies to scaled or curved pictures. Sharp can make some pixels look larger than others. Smooth looks sharper with Enhanced Resolution."_s,
         makeOptionsForScreenFilter(), static_cast<int>(settings3DS.ScreenFilter), DIALOG_TYPE_INFO, true,
         []( int val ) {
             if (CheckAndUpdate(settings3DS.ScreenFilter, static_cast<Setting::ScreenFilter>(val))) {
                 menu3dsSetScreenDirty();
             }
         });
-    // same condition as imageScaled in gpu3dsBindTexture
-    items.back().Dimmed = settings3DS.ScreenStretch == Setting::ScreenStretch::None && !settings3DS.Overscan;
+    items.back().Dimmed = !settings3dsIsImageScaled();
 
+    AddMenuGauge(items, "  Saturation"_s, 0, SATURATION_MAX, settings3DS.Saturation,
+        [](int val) {
+            if (CheckAndUpdate(settings3DS.Saturation, val))
+                menu3dsSetScreenDirty();
+        });
+
+    AddMenuPicker(items, "  CRT Curvature"_s, "Bends the game picture and rounds its corners."_s,
+        makeOptionsForCrtCurvature(), static_cast<int>(settings3DS.CrtCurvature), DIALOG_TYPE_INFO, true,
+        [](int val) {
+            if (CheckAndUpdate(settings3DS.CrtCurvature, static_cast<Setting::CrtCurvature>(val))) {
+                menu3dsSetScreenDirty();
+                menu3dsMarkTabDirty(TAB_SETTINGS);
+            }
+        });
+
+    AddMenuGauge(items, "  CRT Vignette"_s, 0, CRT_VIGNETTE_MAX, settings3DS.CrtVignette,
+        [](int val) {
+            if (CheckAndUpdate(settings3DS.CrtVignette, val))
+                menu3dsSetScreenDirty();
+        });
+    items.back().Dimmed = settings3DS.CrtCurvature == Setting::CrtCurvature::Off;
 
     bool wideOptionAvailable = gpu3dsIsWideAvailable() && settings3DS.GameScreen == GFX_TOP;
     // preserve wide setting when switching game screen to bottom screen,
@@ -1647,6 +1679,11 @@ static void settingsReadWriteGlobalList(BufferedFileWriter& stream, bool writeMo
     config3dsReadWriteEnum(stream, writeMode, "UseGlobalEmuControlKeys=%d\n", &settings3DS.UseGlobalEmuControlKeys, 0, 1);
 
     config3dsReadWriteEnum(stream, writeMode, "ShowFPS=%d\n", &settings3DS.ShowFPS, 0, 1);
+    if (writeMode || detectedConfigVersion >= 1.9f) {
+        config3dsReadWriteEnum(stream, writeMode, "CrtCurvature=%d\n", &settings3DS.CrtCurvature, 0, 3);
+        config3dsReadWriteInt32(stream, writeMode, "Saturation=%d\n", &settings3DS.Saturation, 0, SATURATION_MAX);
+        config3dsReadWriteInt32(stream, writeMode, "CrtVignette=%d\n", &settings3DS.CrtVignette, 0, CRT_VIGNETTE_MAX);
+    }
 }
 
 typedef void (*ConfigListFn)(BufferedFileWriter& stream, bool writeMode);

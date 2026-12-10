@@ -134,9 +134,15 @@ void gpu3dsDisableStencilTest()
 }
 
 
-void gpu3dsClearTextureEnv(u8 num)
+#define TEX_ENV_STAGES 6
+static int texEnvStagesInUse = TEX_ENV_STAGES;
+
+// Every environment ends with this, passing the number of stages it set.
+static void gpu3dsClearTextureEnvFrom(int first)
 {
-	C3D_TexEnvInit(C3D_GetTexEnv(num));
+	for (int i = first; i < texEnvStagesInUse; i++)
+		C3D_TexEnvInit(C3D_GetTexEnv(i));
+	texEnvStagesInUse = first;
 }
 
 void gpu3dsSetTextureEnvironmentReplaceColor()
@@ -146,7 +152,7 @@ void gpu3dsSetTextureEnvironmentReplaceColor()
     C3D_TexEnvSrc(env, C3D_Both, GPU_PRIMARY_COLOR);
     C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
 
-	gpu3dsClearTextureEnv(1);
+	gpu3dsClearTextureEnvFrom(1);
 }
 
 // render solid UI shapes and textured text in a single GPU draw call
@@ -159,7 +165,7 @@ void gpu3dsSetTextureEnvironmentModulateColor() {
     C3D_TexEnvOpAlpha(env, GPU_TEVOP_A_SRC_ALPHA, GPU_TEVOP_A_SRC_ALPHA, GPU_TEVOP_A_SRC_ALPHA);
     C3D_TexEnvFunc(env, C3D_Both, GPU_MODULATE);
 
-    gpu3dsClearTextureEnv(1);
+    gpu3dsClearTextureEnvFrom(1);
 }
 
 void gpu3dsSetTextureEnvironmentBlendColorOnTexture() {
@@ -171,7 +177,7 @@ void gpu3dsSetTextureEnvironmentBlendColorOnTexture() {
     C3D_TexEnvSrc(env, C3D_Alpha, GPU_TEXTURE0);
     C3D_TexEnvFunc(env, C3D_Alpha, GPU_REPLACE);
 
-	gpu3dsClearTextureEnv(1);
+	gpu3dsClearTextureEnvFrom(1);
 }
 
 void gpu3dsSetTextureEnvironmentReplaceTexture0()
@@ -181,7 +187,47 @@ void gpu3dsSetTextureEnvironmentReplaceTexture0()
     C3D_TexEnvSrc(env, C3D_Both, GPU_TEXTURE0, GPU_TEXTURE0, GPU_TEXTURE0);
     C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
 
-	gpu3dsClearTextureEnv(1);
+	gpu3dsClearTextureEnvFrom(1);
+}
+
+static C3D_TexEnv* gpu3dsScreenColorStage(int id, GPU_TEVSRC s1, GPU_TEVSRC s2, GPU_TEVSRC s3, GPU_COMBINEFUNC func)
+{
+    C3D_TexEnv* env = C3D_GetTexEnv(id);
+    C3D_TexEnvInit(env);
+    C3D_TexEnvSrc(env, C3D_RGB, s1, s2, s3);
+    C3D_TexEnvFunc(env, C3D_RGB, func);
+    return env;
+}
+
+// RGB = vertex.rgb * (c + vertex.a * (c - luma)). Output alpha comes from the CRT mask.
+void gpu3dsSetTextureEnvironmentScreenColor()
+{
+    // 0: h = c/2 + 1/2, so dot3's (h - 1/2) term is c/2 and never negative
+    C3D_TexEnv* env = gpu3dsScreenColorStage(0, GPU_TEXTURE0, GPU_CONSTANT, GPU_CONSTANT, GPU_MULTIPLY_ADD);
+    C3D_TexEnvColor(env, 0xFF808080);
+    C3D_TexEnvSrc(env, C3D_Alpha, GPU_TEXTURE1);
+    C3D_TexEnvFunc(env, C3D_Alpha, GPU_REPLACE);
+
+    // 1: luma = 4 * dot(h - 1/2, k - 1/2) with k = 1/2 + w/2 (Rec. 601 weights)
+    env = gpu3dsScreenColorStage(1, GPU_PREVIOUS, GPU_CONSTANT, GPU_PREVIOUS, GPU_DOT3_RGB);
+    C3D_TexEnvColor(env, 0xFF8ECAA6);
+
+    // 2: d = c - luma + 1/2
+    env = gpu3dsScreenColorStage(2, GPU_TEXTURE0, GPU_PREVIOUS, GPU_PREVIOUS, GPU_ADD_SIGNED);
+    C3D_TexEnvOpRgb(env, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_ONE_MINUS_SRC_COLOR);
+
+    // 3: e = lerp(1/2, d, s) = 1/2 + s * (c - luma)
+    env = gpu3dsScreenColorStage(3, GPU_PREVIOUS, GPU_CONSTANT, GPU_PRIMARY_COLOR, GPU_INTERPOLATE);
+    C3D_TexEnvOpRgb(env, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_SRC_ALPHA);
+    C3D_TexEnvColor(env, 0xFF808080);
+
+    // 4: c + e - 1/2
+    gpu3dsScreenColorStage(4, GPU_TEXTURE0, GPU_PREVIOUS, GPU_PREVIOUS, GPU_ADD_SIGNED);
+
+    // 5: scanline and vignette brightness
+    gpu3dsScreenColorStage(5, GPU_PREVIOUS, GPU_PRIMARY_COLOR, GPU_PREVIOUS, GPU_MODULATE);
+
+    gpu3dsClearTextureEnvFrom(TEX_ENV_STAGES);
 }
 
 void gpu3dsSetTextureEnvironmentReplaceTexture0WithColorAlpha()
@@ -193,7 +239,7 @@ void gpu3dsSetTextureEnvironmentReplaceTexture0WithColorAlpha()
 	C3D_TexEnvFunc(env, C3D_RGB, GPU_REPLACE);
 	C3D_TexEnvFunc(env, C3D_Alpha, GPU_MODULATE);
 
-	gpu3dsClearTextureEnv(1);
+	gpu3dsClearTextureEnvFrom(1);
 }
 
 void gpu3dsSetTextureEnvironmentReplaceTexture0WithVertexAlpha()
@@ -205,7 +251,7 @@ void gpu3dsSetTextureEnvironmentReplaceTexture0WithVertexAlpha()
     C3D_TexEnvFunc(env, C3D_RGB, GPU_REPLACE);
     C3D_TexEnvFunc(env, C3D_Alpha, GPU_REPLACE);
 
-	gpu3dsClearTextureEnv(1);
+	gpu3dsClearTextureEnvFrom(1);
 }
 
 
@@ -995,11 +1041,8 @@ void gpu3dsResetState()
     // Set applied to same values so no spurious diffs occur before first frame
     GPU3DS.appliedRenderState = GPU3DS.currentRenderState;
 
-	gpu3dsClearTextureEnv(1);
-	gpu3dsClearTextureEnv(2);
-	gpu3dsClearTextureEnv(3);
-	gpu3dsClearTextureEnv(4);
-	gpu3dsClearTextureEnv(5);
+	texEnvStagesInUse = TEX_ENV_STAGES;
+	gpu3dsClearTextureEnvFrom(1);
 }
 
 void gpu3dsSetRenderTargetToFrameBuffer(SGPU_TARGET_ID targetId)
@@ -1022,8 +1065,14 @@ void gpu3dsSetRenderTargetToTexture(SGPU_TARGET_ID target)
     C3D_FrameDrawOn(texture->target);
 }
 
-void gpu3dsBindTexture(SGPU_TEXTURE_ID textureId)
+// Explicitly unbind units above 0 after use. The render state tracks only unit 0.
+void gpu3dsBindTexture(SGPU_TEXTURE_ID textureId, int unit)
 {
+    if (textureId == TEX_UNSET) {
+        C3D_TexBind(unit, NULL);
+        return;
+    }
+
     SGPUTexture *texture = &GPU3DS.textures[textureId];
     
     // texture params are dynamic for main and mode7 texture
@@ -1033,9 +1082,7 @@ void gpu3dsBindTexture(SGPU_TEXTURE_ID textureId)
         if (GPU3DS.screenshotScale) {
             filter = GPU3DS.screenshotScale != 1.0f ? GPU_LINEAR : GPU_NEAREST;
         } else {
-            bool imageScaled =
-                settings3DS.ScreenStretch != Setting::ScreenStretch::None || settings3DS.Overscan;
-            filter = (imageScaled && settings3DS.ScreenFilter == Setting::ScreenFilter::Smooth)
+            filter = (settings3dsIsImageScaled() && settings3DS.ScreenFilter == Setting::ScreenFilter::Smooth)
                 ? GPU_LINEAR : GPU_NEAREST;
         }
 
@@ -1054,7 +1101,7 @@ void gpu3dsBindTexture(SGPU_TEXTURE_ID textureId)
         C3D_TexSetFilter(&texture->tex, m7filter, m7filter);
     }
 
-    C3D_TexBind(0, &texture->tex);
+    C3D_TexBind(unit, &texture->tex);
 }
 
 const char* gpu3dsTextureIDToString(SGPU_TEXTURE_ID id) {
@@ -1079,6 +1126,7 @@ const char* gpu3dsTextureIDToString(SGPU_TEXTURE_ID id) {
         case UI_RA_PROGRESS_BADGE:      return "ra progress badge";
         case UI_RA_CHALLENGE_BADGE:     return "ra challenge badge";
         case UI_SCANLINE:               return "scanline";
+        case UI_CRT_MASK:               return "crt mask";
         default:                        return "invalid";
     }
 }

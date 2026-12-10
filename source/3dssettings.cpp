@@ -43,6 +43,9 @@ void settings3dsResetGlobalDefaults() {
 
     settings3DS.ScreenStretch = Setting::ScreenStretch::Aspect_4_3;
     settings3DS.ScreenFilter = Setting::ScreenFilter::Smooth;
+    settings3DS.CrtCurvature = Setting::CrtCurvature::Off;
+    settings3DS.Saturation = 0;
+    settings3DS.CrtVignette = 0;
     settings3dsApplyScreenStretch();
     
     settings3DS.TicksPerFrame = TICKS_PER_FRAME_SNES_NTSC;
@@ -158,6 +161,11 @@ void settings3dsApplyScreenStretch() {
     }
 }
 
+
+bool settings3dsIsImageScaled() {
+    return settings3DS.ScreenStretch != Setting::ScreenStretch::None || settings3DS.Overscan ||
+        settings3DS.CrtCurvature != Setting::CrtCurvature::Off;
+}
 
 // Per-game default for the In-Frame Palette Changes.
 // 1 = Enabled, 2 = Disabled (start palette), 3 = Disabled (end palette)

@@ -105,6 +105,7 @@ typedef enum
     UI_BG_SECOND,
     UI_SPLASH,
     UI_PAUSE,        // pause prompt, baked text (romfs gfx/pause.t3x)
+    UI_CRT_MASK,
     UI_NOTIF_MSG,
     UI_NOTIF_FPS,
     UI_NOTIF_RICH,           // rich toast: two text lines
@@ -125,6 +126,7 @@ typedef enum
     TEX_ENV_REPLACE_TEXTURE0_VERTEX_ALPHA,
     TEX_ENV_BLEND_COLOR_TEXTURE0,
     TEX_ENV_MODULATE_COLOR,
+    TEX_ENV_SCREEN_COLOR,
     TEX_ENV_UNSET,
 } SGPU_TEX_ENV;
 
@@ -329,15 +331,15 @@ void gpu3dsDisableDepthTest();
 void gpu3dsEnableStencilTest(GPU_TESTFUNC func, u8 ref, u8 input_mask);
 void gpu3dsDisableStencilTest();
 
-void gpu3dsClearTextureEnv(u8 num);
 void gpu3dsSetTextureEnvironmentReplaceColor();
 void gpu3dsSetTextureEnvironmentReplaceTexture0();
 void gpu3dsSetTextureEnvironmentReplaceTexture0WithColorAlpha();
 void gpu3dsSetTextureEnvironmentReplaceTexture0WithVertexAlpha();
 void gpu3dsSetTextureEnvironmentBlendColorOnTexture();
 void gpu3dsSetTextureEnvironmentModulateColor();
+void gpu3dsSetTextureEnvironmentScreenColor();
 
-void gpu3dsBindTexture(SGPU_TEXTURE_ID textureId);
+void gpu3dsBindTexture(SGPU_TEXTURE_ID textureId, int unit = 0);
 
 void gpu3dsEnableAlphaBlending();
 void gpu3dsEnableAdditiveBlending();
@@ -404,6 +406,9 @@ static inline void gpu3dsApplyRenderState(SGPURenderState *state)
                 break;
             case TEX_ENV_MODULATE_COLOR:
                 gpu3dsSetTextureEnvironmentModulateColor();
+                break;
+            case TEX_ENV_SCREEN_COLOR:
+                gpu3dsSetTextureEnvironmentScreenColor();
                 break;
             default:
                 gpu3dsSetTextureEnvironmentReplaceColor();

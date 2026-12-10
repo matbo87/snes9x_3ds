@@ -39,6 +39,8 @@
 
 #define OPACITY_STEPS               17
 #define SCANLINE_INTENSITY_MAX      8   // 47% brightness
+#define SATURATION_MAX              8   // c + 0.8 * (c - luma)
+#define CRT_VIGNETTE_MAX            8   // 80% darker at the corners
 
 #define MENU_ENTRY_CONTEXT_MENU     -2
 #define MENU_CONTINUE_GAME          -3
@@ -47,6 +49,8 @@
 #define MENU_ENTER_SUBPAGE          -100
 
 namespace Setting {
+    enum class CrtCurvature { Off, Mild, Standard, Strong };
+
     enum class ScreenFilter {
         Sharp,      // GPU_NEAREST
         Smooth,     // GPU_LINEAR; sharp bilinear with Enhanced Resolution
@@ -182,8 +186,10 @@ typedef struct {
     bool                ShowFPS;
 
     Setting::ScreenStretch ScreenStretch;
-    Setting::ScreenFilter ScreenFilter;         // User preference for SNES_MAIN in stretched modes.
-                                                // No Stretch enforces sharp (nearest) at render time.
+    Setting::ScreenFilter ScreenFilter;         // Unscaled output always uses nearest sampling.
+    Setting::CrtCurvature CrtCurvature;
+    int                 Saturation;
+    int                 CrtVignette;            // Curved picture only.
     bool                CropEnabled;            // master toggle for the per-game crop/overscan settings
     int                 CropTop;                // top crop value in scanlines
     int                 CropBottom;             // bottom crop value in scanlines
@@ -281,6 +287,7 @@ void settings3dsUpdate(bool includeGameSettings);
 bool settingsSave(bool includeGameSettings);
 void settings3dsApplyScreenLayout();
 void settings3dsApplyScreenStretch();
+bool settings3dsIsImageScaled();
 
 const char *settings3dsGetAppVersion(const char *prefix);
 

@@ -65,6 +65,7 @@ typedef struct {
 typedef struct {
     s16          x, y;
     STexCoord2f  TexCoord;
+    STexCoord2f  MaskCoord;
     u32          Color;
 } SScreenStripVertex;
 
