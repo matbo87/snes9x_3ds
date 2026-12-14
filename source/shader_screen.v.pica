@@ -9,6 +9,7 @@
 .out        outpos      position
 .out        outtex      texcoord0
 .out        outmask     texcoord1
+.out        outchroma   texcoord2   ; saturated chroma on texture unit 2
 .out        outclr      color
 
 ; Inputs
@@ -29,6 +30,7 @@
     ; outtex = in.texcoord
     mul     outtex, textureScale, intex
     mov     outmask, intex.zwzw
+    mul     outchroma, textureScale, intex
 	mul 	outclr, c_base.xxxx, inclr
 
     end

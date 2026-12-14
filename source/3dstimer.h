@@ -75,6 +75,9 @@ static inline void t3dsCount(TimerBucket bucket) {
     #endif
 }
 
+// GPU time of the last finished frame (C3D_GetDrawingTime)
+void t3dsSampleGpuDrawingTime();
+
 double t3dsTicksToMs(u64 ticks);
 
 void t3dsResetTimers();

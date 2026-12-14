@@ -113,7 +113,6 @@ typedef enum
     UI_RA_INDICATOR_TEXT,    // RA indicators: progress value + overflow count
     UI_RA_PROGRESS_BADGE,    // RA progress indicator: 64x64 badge
     UI_RA_CHALLENGE_BADGE,   // RA challenge indicator: atlas of 64x64 badges
-    UI_SCANLINE,
 
     TEX_COUNT,
 } SGPU_TEXTURE_ID;
@@ -338,6 +337,8 @@ void gpu3dsSetTextureEnvironmentReplaceTexture0WithVertexAlpha();
 void gpu3dsSetTextureEnvironmentBlendColorOnTexture();
 void gpu3dsSetTextureEnvironmentModulateColor();
 void gpu3dsSetTextureEnvironmentScreenColor();
+void gpu3dsSetScreenColorChroma(bool enabled);
+void gpu3dsSetTextureEnvironmentChromaSplit(u32 saturationAlpha);
 
 void gpu3dsBindTexture(SGPU_TEXTURE_ID textureId, int unit = 0);
 

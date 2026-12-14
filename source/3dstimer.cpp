@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include <string.h>
+#include <citro3d.h>
 
 #include "3dslog.h"
 #include "3dstimer.h"
@@ -23,6 +24,15 @@ TimerConfig TimerConfigs[TIMER_COUNT] = {
     [TIMER_RUN_ONE_FRAME]       = { "runOneFrame     ", true }
 };
 
+static const bool gpuDrawingTimeConfigEnabled = true;
+
+static struct {
+    double totalMs;
+    float maxMs;
+    int samples;
+    bool isEnabled;
+} gpuDrawingTime;
+
 static const TimerBucket coreTimers[] = {
     TIMER_S9X_MAIN_LOOP,
     TIMER_S9X_SUPER_FX,
@@ -43,10 +53,16 @@ void t3dsResetTimers() {
             t3dsTimers[i].isEnabled = false;
         }
 
+        gpuDrawingTime.totalMs = 0;
+        gpuDrawingTime.maxMs = 0;
+        gpuDrawingTime.samples = 0;
+        gpuDrawingTime.isEnabled = false;
+
         switch (t3dsProfilingMode) {
             case PROFILING_ALL:
                 for (int i = 0; i < TIMER_COUNT; ++i)
                     t3dsTimers[i].isEnabled = TimerConfigs[i].isEnabled;
+                gpuDrawingTime.isEnabled = gpuDrawingTimeConfigEnabled;
                 break;
             case PROFILING_CORE:
                 for (int i = 0; i < (int)(sizeof(coreTimers) / sizeof(coreTimers[0])); ++i)
@@ -105,10 +121,44 @@ void t3dsPrintTimer(TimerBucket bucket, int totalFrames) {
     #endif
 }
 
+void t3dsSampleGpuDrawingTime() {
+    #ifndef PROFILING_DISABLED
+        if (!gpuDrawingTime.isEnabled) return;
+
+        float ms = C3D_GetDrawingTime();
+        gpuDrawingTime.totalMs += ms;
+        if (ms > gpuDrawingTime.maxMs)
+            gpuDrawingTime.maxMs = ms;
+        gpuDrawingTime.samples++;
+    #endif
+}
+
+static void t3dsPrintGpuDrawingTime() {
+    #ifndef PROFILING_DISABLED
+        if (!gpuDrawingTime.isEnabled) return;
+
+        char logBuffer[256];
+        if (gpuDrawingTime.samples == 0) {
+            snprintf(logBuffer, sizeof(logBuffer), "gpuDrawingTime  : samples:0");
+        } else {
+            snprintf(logBuffer, sizeof(logBuffer),
+                "gpuDrawingTime  : avg:%.3fms max:%.3fms n:%d",
+                gpuDrawingTime.totalMs / gpuDrawingTime.samples,
+                gpuDrawingTime.maxMs, gpuDrawingTime.samples);
+        }
+
+        if (writeToLogFile)
+            log3dsWrite("%s", logBuffer);
+        else
+            printf("%s\n", logBuffer);
+    #endif
+}
+
 void t3dsPrintTimers(int totalFrames) {
     #ifndef PROFILING_DISABLED
         for (int i = 0; i < TIMER_COUNT; ++i) {
             t3dsPrintTimer((TimerBucket)i, totalFrames);
         }
+        t3dsPrintGpuDrawingTime();
     #endif
 }

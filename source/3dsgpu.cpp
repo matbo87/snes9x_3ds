@@ -199,35 +199,99 @@ static C3D_TexEnv* gpu3dsScreenColorStage(int id, GPU_TEVSRC s1, GPU_TEVSRC s2, 
     return env;
 }
 
-// RGB = vertex.rgb * (c + vertex.a * (c - luma)). Output alpha comes from the CRT mask.
+// When enabled, unit 2 reads saturated chroma from SNES_SUB, filtered like the game screen.
+static bool screenColorChroma = false;
+
+// h = c/2 + 1/2, so DOT3's (h - 1/2) term is c/2.
+static void gpu3dsScreenColorHalfOffset(int id, GPU_TEVSRC src)
+{
+    C3D_TexEnv* env = gpu3dsScreenColorStage(id, src, GPU_CONSTANT, GPU_CONSTANT, GPU_MULTIPLY_ADD);
+    C3D_TexEnvColor(env, 0xFF808080);
+}
+
+// RGB = p * lerp(b, 1, p) with p = vertex.rgb * c (vignette) and b = vertex.a (scanline row),
+// so bright pixels fill the scanline gap. Output alpha comes from the CRT mask.
+// Chroma variant: c = luma + (1 + s) * C, with s already in texture 2.
 void gpu3dsSetTextureEnvironmentScreenColor()
 {
-    // 0: h = c/2 + 1/2, so dot3's (h - 1/2) term is c/2 and never negative
-    C3D_TexEnv* env = gpu3dsScreenColorStage(0, GPU_TEXTURE0, GPU_CONSTANT, GPU_CONSTANT, GPU_MULTIPLY_ADD);
-    C3D_TexEnvColor(env, 0xFF808080);
+    C3D_TexEnv* env;
+    int next;
+
+    if (screenColorChroma) {
+        // 0: h
+        gpu3dsScreenColorHalfOffset(0, GPU_TEXTURE0);
+
+        // 1: luma/2 of the sharp picture (k = 1/2 + w/4)
+        env = gpu3dsScreenColorStage(1, GPU_PREVIOUS, GPU_CONSTANT, GPU_PREVIOUS, GPU_DOT3_RGB);
+        C3D_TexEnvColor(env, 0xFF87A592);
+
+        // 2: 2 * (luma/2 + f - 1/2) = luma + (1 + s) * C
+        env = gpu3dsScreenColorStage(2, GPU_PREVIOUS, GPU_TEXTURE2, GPU_PREVIOUS, GPU_ADD_SIGNED);
+        C3D_TexEnvScale(env, C3D_RGB, GPU_TEVSCALE_2);
+        next = 3;
+    } else {
+        // 0: c
+        gpu3dsScreenColorStage(0, GPU_TEXTURE0, GPU_TEXTURE0, GPU_TEXTURE0, GPU_REPLACE);
+        next = 1;
+    }
+
+    // alpha = mask
+    env = C3D_GetTexEnv(0);
     C3D_TexEnvSrc(env, C3D_Alpha, GPU_TEXTURE1);
     C3D_TexEnvFunc(env, C3D_Alpha, GPU_REPLACE);
 
-    // 1: luma = 4 * dot(h - 1/2, k - 1/2) with k = 1/2 + w/2 (Rec. 601 weights)
+    // p, kept in the combiner buffer for two stages later
+    gpu3dsScreenColorStage(next, GPU_PREVIOUS, GPU_PRIMARY_COLOR, GPU_PREVIOUS, GPU_MODULATE);
+    C3D_TexEnvBufUpdate(C3D_RGB, BIT(next));
+
+    // b * p
+    env = gpu3dsScreenColorStage(next + 1, GPU_PREVIOUS, GPU_PRIMARY_COLOR, GPU_PREVIOUS, GPU_MODULATE);
+    C3D_TexEnvOpRgb(env, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_SRC_ALPHA);
+
+    // p * p + b * p * (1 - p) = p * lerp(b, 1, p)
+    gpu3dsScreenColorStage(next + 2, GPU_PREVIOUS_BUFFER, GPU_PREVIOUS, GPU_PREVIOUS_BUFFER, GPU_INTERPOLATE);
+
+    gpu3dsClearTextureEnvFrom(next + 3);
+}
+
+void gpu3dsSetScreenColorChroma(bool enabled)
+{
+    if (screenColorChroma == enabled)
+        return;
+    screenColorChroma = enabled;
+    if (GPU3DS.appliedRenderState.textureEnv == TEX_ENV_SCREEN_COLOR)
+        gpu3dsSetTextureEnvironmentScreenColor();
+}
+
+// Outside the render state: RGB = f = 1/2 + (1 + s) * C/2 of the tap, s = saturationAlpha / 255;
+// alpha = vertex alpha (blend weight). Chroma is linear, so blending taps averages C.
+void gpu3dsSetTextureEnvironmentChromaSplit(u32 saturationAlpha)
+{
+    // 0: h, alpha = blend weight
+    gpu3dsScreenColorHalfOffset(0, GPU_TEXTURE0);
+    C3D_TexEnv* env = C3D_GetTexEnv(0);
+    C3D_TexEnvSrc(env, C3D_Alpha, GPU_PRIMARY_COLOR);
+    C3D_TexEnvFunc(env, C3D_Alpha, GPU_REPLACE);
+
+    // 1: luma
     env = gpu3dsScreenColorStage(1, GPU_PREVIOUS, GPU_CONSTANT, GPU_PREVIOUS, GPU_DOT3_RGB);
     C3D_TexEnvColor(env, 0xFF8ECAA6);
 
-    // 2: d = c - luma + 1/2
-    env = gpu3dsScreenColorStage(2, GPU_TEXTURE0, GPU_PREVIOUS, GPU_PREVIOUS, GPU_ADD_SIGNED);
-    C3D_TexEnvOpRgb(env, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_ONE_MINUS_SRC_COLOR);
-
-    // 3: e = lerp(1/2, d, s) = 1/2 + s * (c - luma)
-    env = gpu3dsScreenColorStage(3, GPU_PREVIOUS, GPU_CONSTANT, GPU_PRIMARY_COLOR, GPU_INTERPOLATE);
-    C3D_TexEnvOpRgb(env, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_SRC_ALPHA);
+    // 2: C' = (c + 1 - luma) / 2 = C/2 + 1/2, kept in the combiner buffer
+    env = gpu3dsScreenColorStage(2, GPU_TEXTURE0, GPU_PREVIOUS, GPU_CONSTANT, GPU_INTERPOLATE);
+    C3D_TexEnvOpRgb(env, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_ONE_MINUS_SRC_COLOR, GPU_TEVOP_RGB_SRC_COLOR);
     C3D_TexEnvColor(env, 0xFF808080);
+    C3D_TexEnvBufUpdate(C3D_RGB, BIT(2));
 
-    // 4: c + e - 1/2
-    gpu3dsScreenColorStage(4, GPU_TEXTURE0, GPU_PREVIOUS, GPU_PREVIOUS, GPU_ADD_SIGNED);
+    // 3: e = lerp(1/2, C', s)
+    env = gpu3dsScreenColorStage(3, GPU_PREVIOUS, GPU_CONSTANT, GPU_CONSTANT, GPU_INTERPOLATE);
+    C3D_TexEnvOpRgb(env, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_SRC_ALPHA);
+    C3D_TexEnvColor(env, saturationAlpha << 24 | 0x808080);
 
-    // 5: scanline and vignette brightness
-    gpu3dsScreenColorStage(5, GPU_PREVIOUS, GPU_PRIMARY_COLOR, GPU_PREVIOUS, GPU_MODULATE);
+    // 4: f = C' + e - 1/2
+    gpu3dsScreenColorStage(4, GPU_PREVIOUS_BUFFER, GPU_PREVIOUS, GPU_PREVIOUS, GPU_ADD_SIGNED);
 
-    gpu3dsClearTextureEnvFrom(TEX_ENV_STAGES);
+    gpu3dsClearTextureEnvFrom(5);
 }
 
 void gpu3dsSetTextureEnvironmentReplaceTexture0WithColorAlpha()
@@ -1065,6 +1129,12 @@ void gpu3dsSetRenderTargetToTexture(SGPU_TARGET_ID target)
     C3D_FrameDrawOn(texture->target);
 }
 
+static GPU_TEXTURE_FILTER_PARAM gpu3dsScreenFilter()
+{
+    return settings3dsIsImageScaled() && settings3DS.ScreenFilter == Setting::ScreenFilter::Smooth
+        ? GPU_LINEAR : GPU_NEAREST;
+}
+
 // Explicitly unbind units above 0 after use. The render state tracks only unit 0.
 void gpu3dsBindTexture(SGPU_TEXTURE_ID textureId, int unit)
 {
@@ -1075,15 +1145,18 @@ void gpu3dsBindTexture(SGPU_TEXTURE_ID textureId, int unit)
 
     SGPUTexture *texture = &GPU3DS.textures[textureId];
     
-    // texture params are dynamic for main and mode7 texture
-    if (textureId == SNES_MAIN)
+    if (textureId == SNES_SUB)
+    {
+        GPU_TEXTURE_FILTER_PARAM filter = screenColorChroma ? gpu3dsScreenFilter() : GPU_NEAREST;
+        C3D_TexSetFilter(&texture->tex, filter, filter);
+    }
+    else if (textureId == SNES_MAIN)
     {
         GPU_TEXTURE_FILTER_PARAM filter;
         if (GPU3DS.screenshotScale) {
             filter = GPU3DS.screenshotScale != 1.0f ? GPU_LINEAR : GPU_NEAREST;
         } else {
-            filter = (settings3dsIsImageScaled() && settings3DS.ScreenFilter == Setting::ScreenFilter::Smooth)
-                ? GPU_LINEAR : GPU_NEAREST;
+            filter = gpu3dsScreenFilter();
         }
 
 	    C3D_TexSetFilter(&texture->tex, filter, filter);
@@ -1125,7 +1198,6 @@ const char* gpu3dsTextureIDToString(SGPU_TEXTURE_ID id) {
         case UI_RA_INDICATOR_TEXT:      return "ra indicator text";
         case UI_RA_PROGRESS_BADGE:      return "ra progress badge";
         case UI_RA_CHALLENGE_BADGE:     return "ra challenge badge";
-        case UI_SCANLINE:               return "scanline";
         case UI_CRT_MASK:               return "crt mask";
         default:                        return "invalid";
     }

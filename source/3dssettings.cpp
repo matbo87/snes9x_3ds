@@ -44,8 +44,10 @@ void settings3dsResetGlobalDefaults() {
     settings3DS.ScreenStretch = Setting::ScreenStretch::Aspect_4_3;
     settings3DS.ScreenFilter = Setting::ScreenFilter::Smooth;
     settings3DS.CrtCurvature = Setting::CrtCurvature::Off;
+    settings3DS.CrtCurvatureQuality = Setting::CrtCurvatureQuality::Fast;
     settings3DS.Saturation = 0;
     settings3DS.CrtVignette = 0;
+    settings3DS.CrtBleed = false;
     settings3dsApplyScreenStretch();
     
     settings3DS.TicksPerFrame = TICKS_PER_FRAME_SNES_NTSC;

@@ -38,7 +38,7 @@
 #define HOTKEYS_COUNT               11
 
 #define OPACITY_STEPS               17
-#define SCANLINE_INTENSITY_MAX      8   // 47% brightness
+#define SCANLINE_INTENSITY_MAX      8   // 33% minimum multiplier on gap rows
 #define SATURATION_MAX              8   // c + 0.8 * (c - luma)
 #define CRT_VIGNETTE_MAX            8   // 80% darker at the corners
 
@@ -50,6 +50,7 @@
 
 namespace Setting {
     enum class CrtCurvature { Off, Mild, Standard, Strong };
+    enum class CrtCurvatureQuality { Fast, High };
 
     enum class ScreenFilter {
         Sharp,      // GPU_NEAREST
@@ -177,7 +178,7 @@ typedef struct {
     // --- OSD & VIDEO ---
     Setting::AssetMode  GameOverlay;
     bool                GameOverlayAutoFit;
-    int                 ScanlineIntensity;      // 0 - Off, 1..SCANLINE_INTENSITY_MAX - dark-row alpha
+    int                 ScanlineIntensity;      // 0 disables scanlines.
     Setting::AssetMode  GameScreenBg;
     int                 GameScreenBgOpacity;    // OPACITY_STEPS = maximum opacity
     Setting::AssetMode  SecondScreenBg;
@@ -188,8 +189,10 @@ typedef struct {
     Setting::ScreenStretch ScreenStretch;
     Setting::ScreenFilter ScreenFilter;         // Unscaled output always uses nearest sampling.
     Setting::CrtCurvature CrtCurvature;
+    Setting::CrtCurvatureQuality CrtCurvatureQuality;
     int                 Saturation;
     int                 CrtVignette;            // Curved picture only.
+    bool                CrtBleed;               // composite colour bleed
     bool                CropEnabled;            // master toggle for the per-game crop/overscan settings
     int                 CropTop;                // top crop value in scanlines
     int                 CropBottom;             // bottom crop value in scanlines

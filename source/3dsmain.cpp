@@ -957,6 +957,16 @@ static const std::vector<SMenuItem>& makeOptionsForCrtCurvature() {
     return items;
 }
 
+static const std::vector<SMenuItem>& makeOptionsForCrtCurvatureQuality() {
+    static std::vector<SMenuItem> items;
+    if (items.empty()) {
+        using Setting::CrtCurvatureQuality;
+        AddMenuDialogOption(items, static_cast<int>(CrtCurvatureQuality::Fast), "Fast"_s);
+        AddMenuDialogOption(items, static_cast<int>(CrtCurvatureQuality::High), "High"_s);
+    }
+    return items;
+}
+
 void makeOptionMenu(std::vector<SMenuItem>& items, std::vector<SMenuTab>& menuTabs, int& currentMenuTab) {
     items.clear();
 
@@ -997,12 +1007,26 @@ void makeOptionMenu(std::vector<SMenuItem>& items, std::vector<SMenuTab>& menuTa
             }
         });
 
-    AddMenuGauge(items, "  CRT Vignette"_s, 0, CRT_VIGNETTE_MAX, settings3DS.CrtVignette,
+    if (settings3DS.CrtCurvature != Setting::CrtCurvature::Off) {
+        AddMenuPicker(items, "  Curvature Quality"_s, "High draws rounder edges but may lower FPS."_s,
+            makeOptionsForCrtCurvatureQuality(), static_cast<int>(settings3DS.CrtCurvatureQuality), DIALOG_TYPE_INFO, true,
+            [](int val) {
+                if (CheckAndUpdate(settings3DS.CrtCurvatureQuality, static_cast<Setting::CrtCurvatureQuality>(val)))
+                    menu3dsSetScreenDirty();
+            });
+
+        AddMenuGauge(items, "  CRT Vignette"_s, 0, CRT_VIGNETTE_MAX, settings3DS.CrtVignette,
+            [](int val) {
+                if (CheckAndUpdate(settings3DS.CrtVignette, val))
+                    menu3dsSetScreenDirty();
+            });
+    }
+
+    AddMenuCheckbox(items, "  CRT Bleed", settings3DS.CrtBleed,
         [](int val) {
-            if (CheckAndUpdate(settings3DS.CrtVignette, val))
+            if (CheckAndUpdateToggle(settings3DS.CrtBleed, val))
                 menu3dsSetScreenDirty();
         });
-    items.back().Dimmed = settings3DS.CrtCurvature == Setting::CrtCurvature::Off;
 
     bool wideOptionAvailable = gpu3dsIsWideAvailable() && settings3DS.GameScreen == GFX_TOP;
     // preserve wide setting when switching game screen to bottom screen,
@@ -1014,7 +1038,7 @@ void makeOptionMenu(std::vector<SMenuItem>& items, std::vector<SMenuTab>& menuTa
     AddMenuPicker(items, "  Enhanced Resolution"_s,
         wideOptionAvailable
             ? "Sharpens the picture with stretched Scaling modes.\n2x Screen may reduce performance."_s
-            : "Sharpens the picture slightly with stretched Scaling modes.\nLittle effect with No Stretch."_s,
+            : "Sharpens the picture slightly with stretched Scaling modes.\nNo effect with No Stretch."_s,
         makeOptionsForEnhancedResolution(), enhancedResolutionValue, DIALOG_TYPE_INFO, true,
         []( int val ) {
             if (CheckAndUpdate( settings3DS.EnhancedResolution, static_cast<Setting::EnhancedResolution>(val) )) {
@@ -1130,10 +1154,8 @@ void makeOptionMenu(std::vector<SMenuItem>& items, std::vector<SMenuTab>& menuTa
 
     AddMenuGauge(items, "  Scanlines"_s, 0, SCANLINE_INTENSITY_MAX, settings3DS.ScanlineIntensity,
         []( int val ) {
-            if (CheckAndUpdate(settings3DS.ScanlineIntensity, val)) {
-                img3dsUpdateScanlineTexture();
+            if (CheckAndUpdate(settings3DS.ScanlineIntensity, val))
                 menu3dsSetScreenDirty();
-            }
         });
 
     AddMenuCheckbox(items, "  Show FPS", settings3DS.ShowFPS,
@@ -1681,8 +1703,10 @@ static void settingsReadWriteGlobalList(BufferedFileWriter& stream, bool writeMo
     config3dsReadWriteEnum(stream, writeMode, "ShowFPS=%d\n", &settings3DS.ShowFPS, 0, 1);
     if (writeMode || detectedConfigVersion >= 1.9f) {
         config3dsReadWriteEnum(stream, writeMode, "CrtCurvature=%d\n", &settings3DS.CrtCurvature, 0, 3);
+        config3dsReadWriteEnum(stream, writeMode, "CrtCurvatureQuality=%d\n", &settings3DS.CrtCurvatureQuality, 0, 1);
         config3dsReadWriteInt32(stream, writeMode, "Saturation=%d\n", &settings3DS.Saturation, 0, SATURATION_MAX);
         config3dsReadWriteInt32(stream, writeMode, "CrtVignette=%d\n", &settings3DS.CrtVignette, 0, CRT_VIGNETTE_MAX);
+        config3dsReadWriteEnum(stream, writeMode, "CrtBleed=%d\n", &settings3DS.CrtBleed, 0, 1);
     }
 }
 
@@ -2858,7 +2882,13 @@ void emulatorLoop()
 
     gpu3dsResetState();
 
-    GPU3DSExt.render2x.enabled = settings3DS.EnhancedResolution != Setting::EnhancedResolution::Off;
+    bool wide = settings3DS.GameScreen == GFX_TOP && gpu3dsIsWideAvailable() &&
+        settings3DS.EnhancedResolution == Setting::EnhancedResolution::Wide;
+    bool render2x = settings3DS.EnhancedResolution != Setting::EnhancedResolution::Off &&
+        (settings3dsIsImageScaled() || wide);
+    if (render2x != GPU3DSExt.render2x.enabled)
+        GPU3DSExt.render2x.dirty = true;
+    GPU3DSExt.render2x.enabled = render2x;
 
     // render one frame before lcd3dsSetEmulationRate below,
     // otherwise game screen glitches and real hardware freezes.

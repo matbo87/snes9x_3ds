@@ -14,10 +14,13 @@
 #define MAX_VERTICES_MODE7_TILE     16388
 
 #define MAX_VERTICES_QUAD           256
-// Sharp bilinear quads per row: long 1px-tall triangles get texcoord errors on HW; 8 measured straight.
-#define SHARP_BILINEAR_SEGMENTS     8
+// Split screen strip rows to avoid texcoord errors on hardware.
+// GPU cost jumps at six segments.
+#define STRIP_SEGMENTS_FLAT         5
+// High curvature: eight segments keep Strong round.
+#define STRIP_SEGMENTS_CURVED       8
 // Per screen row: (segments + 1) vertex pairs, plus 2 join vertices.
-#define MAX_VERTICES_SCREEN_STRIP   (240 * ((SHARP_BILINEAR_SEGMENTS + 1) * 2 + 2))
+#define MAX_VERTICES_SCREEN_STRIP   (240 * ((STRIP_SEGMENTS_CURVED + 1) * 2 + 2))
 
 #define LAYERS_COUNT 9
 
