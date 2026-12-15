@@ -24,6 +24,7 @@ TimerConfig TimerConfigs[TIMER_COUNT] = {
     [TIMER_RUN_ONE_FRAME]       = { "runOneFrame     ", true }
 };
 
+#ifndef PROFILING_DISABLED
 static const bool gpuDrawingTimeConfigEnabled = true;
 
 static struct {
@@ -32,6 +33,7 @@ static struct {
     int samples;
     bool isEnabled;
 } gpuDrawingTime;
+#endif
 
 static const TimerBucket coreTimers[] = {
     TIMER_S9X_MAIN_LOOP,
@@ -133,26 +135,26 @@ void t3dsSampleGpuDrawingTime() {
     #endif
 }
 
+#ifndef PROFILING_DISABLED
 static void t3dsPrintGpuDrawingTime() {
-    #ifndef PROFILING_DISABLED
-        if (!gpuDrawingTime.isEnabled) return;
+    if (!gpuDrawingTime.isEnabled) return;
 
-        char logBuffer[256];
-        if (gpuDrawingTime.samples == 0) {
-            snprintf(logBuffer, sizeof(logBuffer), "gpuDrawingTime  : samples:0");
-        } else {
-            snprintf(logBuffer, sizeof(logBuffer),
-                "gpuDrawingTime  : avg:%.3fms max:%.3fms n:%d",
-                gpuDrawingTime.totalMs / gpuDrawingTime.samples,
-                gpuDrawingTime.maxMs, gpuDrawingTime.samples);
-        }
+    char logBuffer[256];
+    if (gpuDrawingTime.samples == 0) {
+        snprintf(logBuffer, sizeof(logBuffer), "gpuDrawingTime  : samples:0");
+    } else {
+        snprintf(logBuffer, sizeof(logBuffer),
+            "gpuDrawingTime  : avg:%.3fms max:%.3fms n:%d",
+            gpuDrawingTime.totalMs / gpuDrawingTime.samples,
+            gpuDrawingTime.maxMs, gpuDrawingTime.samples);
+    }
 
-        if (writeToLogFile)
-            log3dsWrite("%s", logBuffer);
-        else
-            printf("%s\n", logBuffer);
-    #endif
+    if (writeToLogFile)
+        log3dsWrite("%s", logBuffer);
+    else
+        printf("%s\n", logBuffer);
 }
+#endif
 
 void t3dsPrintTimers(int totalFrames) {
     #ifndef PROFILING_DISABLED
