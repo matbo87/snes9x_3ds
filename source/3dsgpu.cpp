@@ -199,8 +199,12 @@ static C3D_TexEnv* gpu3dsScreenColorStage(int id, GPU_TEVSRC s1, GPU_TEVSRC s2, 
     return env;
 }
 
-// When enabled, unit 2 reads saturated chroma from SNES_SUB, filtered like the game screen.
+// When enabled, the screen env adds the saturated chroma from unit 2.
 static bool screenColorChroma = false;
+
+// Chroma, 256 wide at any render width. Shares SNES_SUB's memory, which is free after compose.
+static C3D_Tex chromaTex;
+static C3D_RenderTarget *chromaTarget = NULL;
 
 // h = c/2 + 1/2, so DOT3's (h - 1/2) term is c/2.
 static void gpu3dsScreenColorHalfOffset(int id, GPU_TEVSRC src)
@@ -252,6 +256,33 @@ void gpu3dsSetTextureEnvironmentScreenColor()
     gpu3dsScreenColorStage(next + 2, GPU_PREVIOUS_BUFFER, GPU_PREVIOUS, GPU_PREVIOUS_BUFFER, GPU_INTERPOLATE);
 
     gpu3dsClearTextureEnvFrom(next + 3);
+}
+
+static GPU_TEXTURE_FILTER_PARAM gpu3dsScreenFilter()
+{
+    return settings3dsIsImageScaled() && settings3DS.ScreenFilter == Setting::ScreenFilter::Smooth
+        ? GPU_LINEAR : GPU_NEAREST;
+}
+
+void gpu3dsInitChromaTarget()
+{
+    chromaTex = GPU3DS.textures[SNES_SUB].tex;
+    chromaTex.width = 256;
+    chromaTarget = C3D_RenderTargetCreateFromTex(&chromaTex, GPU_TEXFACE_2D, 0, -1);
+}
+
+void gpu3dsDrawOnChromaTarget()
+{
+    C3D_FrameDrawOn(chromaTarget);
+}
+
+// Unit 2 reuses SNES_MAIN's texcoords, scaled from the render width to the chroma width.
+void gpu3dsBindChromaTexture()
+{
+    GPU_TEXTURE_FILTER_PARAM filter = gpu3dsScreenFilter();
+    C3D_TexSetFilter(&chromaTex, filter, filter);
+    C3D_TexBind(2, &chromaTex);
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, GPU3DS.shaderULocs[ULOC_CHROMA_SCALE], 1.0f / GPU3DSExt.renderWidth, 1.0f / 256, 0, 0);
 }
 
 void gpu3dsSetScreenColorChroma(bool enabled)
@@ -506,7 +537,8 @@ void gpu3dsSetShaderAndUniforms(SGPURenderState *state, u64 diff, bool targetUpd
         }
     }
 
-    if (state->shader == SPROGRAM_TILES && (diff & PACKED_MASK_TEX_OFFSET)) {
+    // Re-upload on shader switch: register 5 is also the screen shader's chromaScale.
+    if (state->shader == SPROGRAM_TILES && (shaderUpdated || (diff & PACKED_MASK_TEX_OFFSET))) {
         float textureOffset[4] = {0.0f, 0.0f, 0.0f, state->textureOffset == SGPU_STATE_ENABLED ? 1.0f : 0.0f}; // wzyx
         C3D_FVUnifSet(GPU_VERTEX_SHADER, GPU3DS.shaderULocs[ULOC_TEX_OFFSET], textureOffset[3], textureOffset[2], textureOffset[1], textureOffset[0]);
     }
@@ -983,6 +1015,8 @@ bool gpu3dsInitializeShaderUniformLocations()
     // used by shader_mode7 (v)
     GPU3DS.shaderULocs[ULOC_UPDATE_FRAME] = shaderInstanceGetUniformLocation(GPU3DS.shaders[SPROGRAM_MODE7].shaderProgram.vertexShader, "updateFrame");
 
+    GPU3DS.shaderULocs[ULOC_CHROMA_SCALE] = shaderInstanceGetUniformLocation(GPU3DS.shaders[SPROGRAM_SCREEN].shaderProgram.vertexShader, "chromaScale");
+
 	bool uLocsInvalid = false;
 
     for (int i = 0; i < ULOC_COUNT; i++) {
@@ -1129,12 +1163,6 @@ void gpu3dsSetRenderTargetToTexture(SGPU_TARGET_ID target)
     C3D_FrameDrawOn(texture->target);
 }
 
-static GPU_TEXTURE_FILTER_PARAM gpu3dsScreenFilter()
-{
-    return settings3dsIsImageScaled() && settings3DS.ScreenFilter == Setting::ScreenFilter::Smooth
-        ? GPU_LINEAR : GPU_NEAREST;
-}
-
 // Explicitly unbind units above 0 after use. The render state tracks only unit 0.
 void gpu3dsBindTexture(SGPU_TEXTURE_ID textureId, int unit)
 {
@@ -1145,12 +1173,7 @@ void gpu3dsBindTexture(SGPU_TEXTURE_ID textureId, int unit)
 
     SGPUTexture *texture = &GPU3DS.textures[textureId];
     
-    if (textureId == SNES_SUB)
-    {
-        GPU_TEXTURE_FILTER_PARAM filter = screenColorChroma ? gpu3dsScreenFilter() : GPU_NEAREST;
-        C3D_TexSetFilter(&texture->tex, filter, filter);
-    }
-    else if (textureId == SNES_MAIN)
+    if (textureId == SNES_MAIN)
     {
         GPU_TEXTURE_FILTER_PARAM filter;
         if (GPU3DS.screenshotScale) {

@@ -1,6 +1,7 @@
 ; Uniforms
 .fvec       projection[4]       ; #0 - 3
 .fvec       textureScale        ; #4
+.fvec       chromaScale         ; #5
 
 ; Constants
 .constf c_base          (0.0039215686, 1, -1, 0.5)  ; (x, y, z, w)
@@ -30,7 +31,7 @@
     ; outtex = in.texcoord
     mul     outtex, textureScale, intex
     mov     outmask, intex.zwzw
-    mul     outchroma, textureScale, intex
+    mul     outchroma, chromaScale, intex
 	mul 	outclr, c_base.xxxx, inclr
 
     end

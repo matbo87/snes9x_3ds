@@ -128,6 +128,8 @@ bool impl3dsInitialize()
 	setDepthBufferByTex(GPU3DS.textures[SNES_MAIN].target, &GPU3DS.textures[SNES_DEPTH].tex);
 	setDepthBufferByTex(GPU3DS.textures[SNES_SUB].target, &GPU3DS.textures[SNES_DEPTH].tex);
 
+	gpu3dsInitChromaTarget();
+
 	const SGPUTextureConfig lramTexConfig[] = {
 		{ defaultTextureParams, SNES_TILE_CACHE, GPU_RGBA5551, 1024, 1024 },
 		{ defaultTextureParams, SNES_MODE7_TILE_CACHE, GPU_RGBA5551, 128, 128 }
@@ -775,6 +777,7 @@ static void impl3dsDrawScreenChroma(SVertexList *list, int saturation, bool blee
 	GPU3DS.currentRenderState.target = TARGET_SNES_SUB;
 	GPU3DS.currentRenderState.textureBind = SNES_MAIN;
 	gpu3dsApplyRenderState(&GPU3DS.currentRenderState);
+	gpu3dsDrawOnChromaTarget();
 
 	// Set directly, outside the render state.
 	C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, GPU3DS.shaderULocs[ULOC_PROJECTION], &GPU3DS.textures[SNES_SUB].projection);
@@ -788,12 +791,14 @@ static void impl3dsDrawScreenChroma(SVertexList *list, int saturation, bool blee
 	for (int i = 0; i < (bleed ? 3 : 1); i++) {
 		GPU3DS.currentRenderState.alphaBlending = i ? ALPHA_BLENDING_ENABLED : ALPHA_BLENDING_DISABLED;
 		float d = bleed ? offsets[i] * px : 0.0f;
-		gpu3dsAddSimpleQuadVertexes(0, 0, w, h, d, 0, w + d, h, 0, 0xFFFFFF00 | blendAlphas[i]);
+		// The 256-wide chroma viewport halves SNES_SUB's 512-wide projection.
+		gpu3dsAddSimpleQuadVertexes(0, 0, SNES_WIDTH * 2, h, d, 0, w + d, h, 0, 0xFFFFFF00 | blendAlphas[i]);
 		gpu3dsDraw(list, NULL, list->count);
 	}
 
-	// Invalidate cached state after overriding the filter and combiner.
+	// Invalidate cached state after overriding the target, filter and combiner.
 	gpu3dsInvalidateTextureBind();
+	GPU3DS.appliedRenderState.target = TARGET_UNSET;
 	GPU3DS.appliedRenderState.textureEnv = TEX_ENV_UNSET;
 }
 
@@ -823,7 +828,7 @@ static void impl3dsSceneRenderEye(bool firstFrame, bool paused, float pauseProgr
 	GPU3DS.currentRenderState.textureEnv = shaded || chroma ? TEX_ENV_SCREEN_COLOR : TEX_ENV_REPLACE_TEXTURE0;
 	if (chroma) {
 		gpu3dsSetScreenColorChroma(true);
-		gpu3dsBindTexture(SNES_SUB, 2);
+		gpu3dsBindChromaTexture();
 	}
 	GPU3DS.currentRenderState.textureBind = SNES_MAIN;
 

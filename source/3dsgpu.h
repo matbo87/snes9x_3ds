@@ -73,6 +73,7 @@ typedef enum {
     ULOC_TEX_SCALE,
     ULOC_TEX_OFFSET,
     ULOC_UPDATE_FRAME,
+    ULOC_CHROMA_SCALE,
     ULOC_COUNT
 } SGPU_SHADER_ULOC;
 
@@ -337,6 +338,9 @@ void gpu3dsSetTextureEnvironmentReplaceTexture0WithVertexAlpha();
 void gpu3dsSetTextureEnvironmentBlendColorOnTexture();
 void gpu3dsSetTextureEnvironmentModulateColor();
 void gpu3dsSetTextureEnvironmentScreenColor();
+void gpu3dsInitChromaTarget();
+void gpu3dsDrawOnChromaTarget();
+void gpu3dsBindChromaTexture();
 void gpu3dsSetScreenColorChroma(bool enabled);
 void gpu3dsSetTextureEnvironmentChromaSplit(u32 saturationAlpha);
 
