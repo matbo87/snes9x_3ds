@@ -2539,6 +2539,7 @@ void S9xResetPPU ()
 	PPU.ClipWindow2Inside[4] = PPU.ClipWindow2Inside[5] = TRUE;
 
 	PPU.CGFLIP = 0;
+	PPU.CGSavedByte = 0;
 	int c;
 	for (c = 0; c < 256; c++)
 	{
@@ -2764,6 +2765,7 @@ void S9xSoftResetPPU ()
 	PPU.ClipWindow2Inside[4] = PPU.ClipWindow2Inside[5] = TRUE;
 
 	PPU.CGFLIP = 0;
+	PPU.CGSavedByte = 0;
 	int c;
 	for (c = 0; c < 256; c++)
 	{

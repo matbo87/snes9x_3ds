@@ -218,6 +218,7 @@ struct SPPU {
     bool8  ClipWindow2Inside [6];
     bool8  RecomputeClipWindows;
     uint8  CGFLIPRead;
+    uint8  CGSavedByte;
     uint16 OBJNameSelect;
     bool8  Need16x8Mulitply;
     uint8  Joypad3ButtonReadPos;
@@ -757,50 +758,35 @@ STATIC inline void REGISTER_2119_linear (uint8 Byte)
 
 STATIC inline void REGISTER_2122(uint8 Byte)
 {
-    uint8 cgaddr = PPU.CGADD;
-    uint16* cgdata = &PPU.CGDATA[cgaddr];
-    const bool isHighByte = PPU.CGFLIP;
-    bool changed = false;
-
-    if (isHighByte)
+    // CGRAM is written on the high byte only; the low byte is latched (snes9x 1ca15b4a).
+    if (!PPU.CGFLIP)
     {
-        const uint16 newVal = (Byte & 0x7F) << 8;
-        if (newVal != (*cgdata & 0x7F00))
-        {
-            *cgdata = (*cgdata & 0x00FF) | newVal;
-            changed = true;
-            
-            if (SNESGameFixes.PaletteCommitLine == -2 && cgaddr != 0)
-            {
-                LayerRender.changedPalette16Mask |= (uint16)(1u << (cgaddr >> 4));
-                LayerRender.allowDefer = true;
-                FLUSH_REDRAW();
-                LayerRender.allowDefer = false;
-            }
-        }
-        PPU.CGADD++;
-    }
-    else 
-    {
-        if (Byte != (uint8)(*cgdata & 0xFF))
-        {
-            *cgdata = (*cgdata & 0x7F00) | Byte;
-            changed = true;
-            
-            if (SNESGameFixes.PaletteCommitLine == -2 && cgaddr != 0)
-            {
-                LayerRender.changedPalette16Mask |= (uint16)(1u << (cgaddr >> 4));
-                LayerRender.allowDefer = true;
-                FLUSH_REDRAW();
-                LayerRender.allowDefer = false;
-            }
-        }
-    }
-
-    if (!changed) {
-        PPU.CGFLIP ^= 1;
+        PPU.CGSavedByte = Byte;
+        PPU.CGFLIP = 1;
         return;
     }
+
+    uint8 cgaddr = PPU.CGADD;
+    uint16* cgdata = &PPU.CGDATA[cgaddr];
+    const uint16 newVal = ((Byte & 0x7F) << 8) | PPU.CGSavedByte;
+
+    if (newVal == *cgdata)
+    {
+        PPU.CGADD++;
+        PPU.CGFLIP = 0;
+        return;
+    }
+
+    *cgdata = newVal;
+
+    if (SNESGameFixes.PaletteCommitLine == -2 && cgaddr != 0)
+    {
+        LayerRender.changedPalette16Mask |= (uint16)(1u << (cgaddr >> 4));
+        LayerRender.allowDefer = true;
+        FLUSH_REDRAW();
+        LayerRender.allowDefer = false;
+    }
+    PPU.CGADD++;
 
     IPPU.Mode7PaletteDirtyFlag |= 1 << (cgaddr >> 3);
     IPPU.ColorsChanged = TRUE;
@@ -814,7 +800,7 @@ STATIC inline void REGISTER_2122(uint8 Byte)
                           IPPU.XB[(*cgdata >> 5) & 0x1F],
                           IPPU.XB[(*cgdata >> 10) & 0x1F]));
         }
-        PPU.CGFLIP ^= 1;
+        PPU.CGFLIP = 0;
         return;
     }
 
@@ -846,7 +832,7 @@ STATIC inline void REGISTER_2122(uint8 Byte)
     if (cgaddr == 0)
         S9xUpdateVerticalSectionValue(&IPPU.BackdropColorSections, IPPU.ScreenColors[0]);
 
-    PPU.CGFLIP ^= 1;
+    PPU.CGFLIP = 0;
 }
 
 STATIC inline void REGISTER_2180(uint8 Byte)
