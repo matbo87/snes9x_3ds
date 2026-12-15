@@ -240,6 +240,9 @@ void gpu3dsDrawVerticalSectionLayer(SLayer *layer, int from, int to) {
     if (layer->id == LAYER_COLOR_MATH)
         mask |= PACKED_MASK_TEX_BIND;
 
+    // Vertical sections, the sub composite included, must not inherit the Mode 5 main-screen offset.
+    GPU3DS.currentRenderState.textureOffset = SGPU_STATE_DISABLED;
+
     for (int i = from; i < to; i++) {
         SLayerSection *section = &list->sections[i];
 

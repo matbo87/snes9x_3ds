@@ -191,6 +191,7 @@ typedef struct
 {
     bool            enabled;
     bool            dirty;
+    bool            hiresPrefilter; // output narrower than 512: average adjacent Mode 5 columns
 } SRender2xState;
 
 typedef struct

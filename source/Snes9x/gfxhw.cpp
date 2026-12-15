@@ -2357,7 +2357,8 @@ inline void __attribute__((always_inline)) S9xDrawHiresBackgroundHardwarePriorit
 				actualLines = (actualLines + 1) >> 1;
 			}
 
-			int tilesToDraw = sX == 0 ? 64 : 66;
+			// The prefilter's 1px main shift needs one more tile to cover the right edge.
+			int tilesToDraw = sX != 0 ? 66 : (GPU3DSExt.render2x.hiresPrefilter ? 65 : 64);
 
 			for (int tno = 0; tno < tilesToDraw; tno++, sX += 8, Quot++)
 			{
@@ -3334,10 +3335,11 @@ void S9xRenderScreenHardware (bool8 sub)
 		{
 			bool hiresMosaicActive = MOSAIC_GATE_HIRES(0) || MOSAIC_GATE_HIRES(1);
 
-			// renderState.textureOffset = 1 interleaves main/sub into a 512->256 box downsample;
-			// at full 512px it instead samples into the next tile (black striping),
-			// so we disable it for render2x.enabled too.
-			renderState.textureOffset = (!sub && !hiresMosaicActive && !GPU3DSExt.render2x.enabled)
+			// At 256px, textureOffset interleaves main/sub into a 512->256 box downsample.
+			// With the prefilter it shifts the main screen 1px left instead, so the main/sub
+			// blend averages adjacent columns before the downscale.
+			bool mainShift = !GPU3DSExt.render2x.enabled || GPU3DSExt.render2x.hiresPrefilter;
+			renderState.textureOffset = (!sub && !hiresMosaicActive && mainShift)
 				? SGPU_STATE_ENABLED
 				: SGPU_STATE_DISABLED;
 			DRAW_16COLOR_HIRES_BG_INLINE(0, 0, 5, 11);

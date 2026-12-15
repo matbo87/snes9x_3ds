@@ -2889,6 +2889,7 @@ void emulatorLoop()
     if (render2x != GPU3DSExt.render2x.enabled)
         GPU3DSExt.render2x.dirty = true;
     GPU3DSExt.render2x.enabled = render2x;
+    GPU3DSExt.render2x.hiresPrefilter = render2x && !wide;
 
     // render one frame before lcd3dsSetEmulationRate below,
     // otherwise game screen glitches and real hardware freezes.
