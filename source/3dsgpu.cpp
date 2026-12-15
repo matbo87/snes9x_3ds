@@ -463,7 +463,7 @@ void gpu3dsSetFragmentOperations(SGPURenderState *state, u64 diff) {
                 gpu3dsEnableAlphaTestNotEqualsZero();
                 break;
             default:
-                gpu3dsEnableAlphaTestGreaterThanEquals(state->alphaTest == ALPHA_TEST_GTE_0_5 ? 0x7f : 0x0f);
+                gpu3dsEnableAlphaTestGreaterThanEquals(state->alphaTest == ALPHA_TEST_GTE_0_5 ? 0x7f : 0xf0);
                 break;
         }
     }
