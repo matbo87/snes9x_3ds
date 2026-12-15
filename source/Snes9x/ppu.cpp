@@ -2718,6 +2718,7 @@ void S9xResetPPU ()
 	ZeroMemory (&Memory.FillRAM [0x1000], 0x1000);
 
 	Memory.FillRAM[0x4201]=Memory.FillRAM[0x4213]=0xFF;
+	Memory.FillRAM[0x2126]=Memory.FillRAM[0x2128]=1;
 
 	for (int i = 0; i < 0x100; i++)
 		IPPU.DeferredRegisterWrite[i] = 0xff00;	
@@ -2931,6 +2932,7 @@ void S9xSoftResetPPU ()
 	ZeroMemory (&Memory.FillRAM [0x1000], 0x1000);
 
 	Memory.FillRAM[0x4201]=Memory.FillRAM[0x4213]=0xFF;
+	Memory.FillRAM[0x2126]=Memory.FillRAM[0x2128]=1;
 
 	for (int i = 0; i < 0x100; i++)
 		IPPU.DeferredRegisterWrite[i] = 0xff00;	
