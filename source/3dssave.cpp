@@ -26,7 +26,7 @@
 // Fixed-size THM block at EOF: big-endian u16 width/height, then RGB565 pixels
 // in column-major order, bottom row first.
 static_assert(SAVE_THUMBNAIL_WIDTH == SNES_WIDTH / 2 && SAVE_THUMBNAIL_MAX_HEIGHT == SNES_HEIGHT_EXTENDED / 2,
-    "thumbnail size must match the half-size screenshot region");
+    "thumbnail size must match the half-size SNES frame");
 #define SAVE_THUMBNAIL_DATA_SIZE     (4 + SAVE_THUMBNAIL_PIXELS_SIZE)
 #define SAVE_THUMBNAIL_HEADER_SIZE   11  // "THM:<6 digits>:"
 #define SAVE_THUMBNAIL_BLOCK_SIZE    (SAVE_THUMBNAIL_HEADER_SIZE + SAVE_THUMBNAIL_DATA_SIZE)
@@ -37,7 +37,7 @@ static_assert(SAVE_THUMBNAIL_WIDTH == SNES_WIDTH / 2 && SAVE_THUMBNAIL_MAX_HEIGH
 #define SAVE_WORKER_BUFFER_SIZE      (SAVE_WORKER_STATE_MAX + SAVE_THUMBNAIL_PIXELS_SIZE)
 
 // Manual screenshots use the state region: RGB8 pixels, then the PNG stream buffer.
-#define SAVE_SCREENSHOT_PIXELS_MAX   (SNES_WIDTH * SNES_HEIGHT_EXTENDED * 3)
+#define SAVE_SCREENSHOT_PIXELS_MAX   (SCREEN_TOP_WIDTH * 2 * SCREEN_HEIGHT * 3)   // wide top screen
 #define SAVE_SCREENSHOT_STREAM_OFFSET \
     ((SAVE_SCREENSHOT_PIXELS_MAX + CACHE_LINE_SIZE - 1) & ~(CACHE_LINE_SIZE - 1))
 #define SAVE_SCREENSHOT_STREAM_SIZE  (32 * 1024)
@@ -58,6 +58,7 @@ typedef struct {
     size_t size;
     int slot;           // quick save only
     int width, height;  // screenshot image, or quick save thumbnail (0 = none)
+    bool doubleRows;    // screenshot only
     SaveWriteResult result;
 } SaveJob;
 
@@ -139,13 +140,13 @@ static SaveWriteResult sav3dsWriteState(const char* path, size_t size)
     return result;
 }
 
-static SaveWriteResult sav3dsWriteScreenshot(const char* path, int width, int height)
+static SaveWriteResult sav3dsWriteScreenshot(const char* path, int width, int height, bool doubleRows)
 {
     FILE* fp = fopen(path, "wb");
     if (!fp) return SAVE_WRITE_SKIPPED;
 
     setvbuf(fp, (char*)saveWorkerBuffer + SAVE_SCREENSHOT_STREAM_OFFSET, _IOFBF, SAVE_SCREENSHOT_STREAM_SIZE);
-    bool ok = savePng(fp, saveWorkerBuffer, width, height);
+    bool ok = savePng(fp, saveWorkerBuffer, width, height, false, doubleRows);
     return fclose(fp) == 0 && ok ? SAVE_WRITE_OK : SAVE_WRITE_FAILED;
 }
 
@@ -175,8 +176,7 @@ static size_t sav3dsAppendThumbnail(size_t stateSize, int* thumbWidth, int* thum
     memset(pixels, 0, SAVE_THUMBNAIL_PIXELS_SIZE);
 
     int width, height;
-    if (!impl3dsCaptureThumbnail(pixels, SAVE_THUMBNAIL_PIXELS_SIZE, &width, &height))
-        return stateSize;
+    impl3dsCaptureThumbnail(pixels, &width, &height);
 
     char header[16];
     sav3dsFormatThumbnailHeader(header, sizeof(header));
@@ -332,7 +332,7 @@ static void saveWorkerMain(void* arg)
         if (saveWorkerTerminate) break;
 
         if (saveJob.type == SAVE_JOB_SCREENSHOT)
-            saveJob.result = sav3dsWriteScreenshot(saveJob.path, saveJob.width, saveJob.height);
+            saveJob.result = sav3dsWriteScreenshot(saveJob.path, saveJob.width, saveJob.height, saveJob.doubleRows);
         else if (saveJob.type == SAVE_JOB_QUICK_SAVE)
             saveJob.result = sav3dsWriteState(saveJob.path, saveJob.size);
         else
@@ -509,7 +509,7 @@ static void sav3dsStartQuickSave(int slot)
         job.size = sav3dsAppendThumbnail(job.size, &job.width, &job.height);
 
     // Quick save takes priority over a pending hotkey screenshot.
-    screenshot.pending = false;
+    screenshotPending = false;
     sav3dsStartWorkerJob(SAVE_JOB_QUICK_SAVE);
 }
 
@@ -580,13 +580,12 @@ void sav3dsQuickLoad() {
 
 void sav3dsTakeScreenshot() {
     if (saveInProgress) {
-        screenshot.pending = false;
         notif3dsTrigger(Notif::Misc, Notif::Type::Warning, NOTIF_DEFAULT_DURATION, "SRAM save in progress. Try again.");
         return;
     }
 
     SaveJob& job = saveJob;
-    impl3dsCaptureScreenshot(saveWorkerBuffer, &job.width, &job.height);
+    impl3dsCaptureScreenshot(saveWorkerBuffer, &job.width, &job.height, &job.doubleRows);
     sav3dsGetScreenshotPath(job.path, sizeof(job.path));
     sav3dsDisableHomeAndSleep();
     notif3dsTriggerPersistent(Notif::SavingScreenshot, Notif::Type::Success);
@@ -598,9 +597,10 @@ bool sav3dsTakeMenuScreenshot(char* path, size_t bufferSize) {
     sav3dsProcessSaveCompletion(true);
 
     int width, height;
-    impl3dsCaptureScreenshot(saveWorkerBuffer, &width, &height);
+    bool doubleRows;
+    impl3dsCaptureScreenshot(saveWorkerBuffer, &width, &height, &doubleRows);
     sav3dsGetScreenshotPath(path, bufferSize);
-    if (sav3dsWriteScreenshot(path, width, height) != SAVE_WRITE_OK)
+    if (sav3dsWriteScreenshot(path, width, height, doubleRows) != SAVE_WRITE_OK)
         return false;
     sav3dsRememberScreenshot(path);
     return true;

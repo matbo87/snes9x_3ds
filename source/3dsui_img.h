@@ -44,9 +44,15 @@ void img3dsDrawSwizzledRgb565(const u16* src, int width, int height, int x, int 
 void img3dsSwizzleRgba8ToRgb565(u16* dst, const u32* src, int width, int height);
 void img3dsUnswizzleRgb565(u16* dst, int dstStride, const u16* src, int width, int height);
 
-// Copies a screen region as RGB8 rows into dst (width * height * 3 bytes).
-void img3dsCaptureScreenRegion(u8* dst, int width, int height, int x0, int y0, gfxScreen_t screen, bool isWide = false);
-void img3dsCaptureScreenRegionRgb565(u16* dst, int width, int height, int x0, int y0, gfxScreen_t screen, bool isWide = false);
+// Copies the left framebuffer as RGB8 rows into dst (width * SCREEN_HEIGHT * 3 bytes).
+// width counts framebuffer columns: 800 in wide mode.
+void img3dsCaptureScreen(u8* dst, int width, gfxScreen_t screen);
+// Texture captures block on the GPU: call outside a frame.
+// Copies the top-left width x height of a render-target texture as RGB8 rows.
+void img3dsCaptureTexture(u8* dst, SGPU_TEXTURE_ID id, int width, int height);
+// Downscales the top-left srcWidth x (height * 2) texels to width x height RGB565
+// by block averaging. Column-major, bottom row first, like the framebuffer.
+void img3dsCaptureTextureRgb565(u16* dst, SGPU_TEXTURE_ID id, int srcWidth, int width, int height);
 
 bool img3dsInitialize();
 void img3dsFinalize();

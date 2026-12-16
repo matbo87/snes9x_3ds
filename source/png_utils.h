@@ -16,7 +16,8 @@ bool decodePngFromMemory(const u8* data, size_t length, int& outWidth, int& outH
                          size_t maxBytes = MAX_IO_BUFFER_SIZE);
 
 // Encodes pixels to fp; the caller opens and closes fp.
-bool savePng(FILE* fp, const u8* pixels, int width, int height, bool hasAlpha = false);
+// doubleRows writes each row twice (height * 2 rows).
+bool savePng(FILE* fp, const u8* pixels, int width, int height, bool hasAlpha = false, bool doubleRows = false);
                        
 /**
  * @brief RAII wrapper for a FILE pointer.

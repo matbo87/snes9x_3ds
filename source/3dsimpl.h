@@ -18,22 +18,8 @@
 #define BTN3DS_SELECT   8
 #define BTN3DS_START    9
 
-typedef struct
-{
-    u16                         x;
-    u16                         y;
-    u16                         width;
-    u16                         height;
-    float                       scale;
-} ScreenshotRegion;
-
-typedef struct
-{
-    ScreenshotRegion            region;
-    bool                        pending;
-} S9xScreenshot;
-
-extern S9xScreenshot screenshot;
+// Set by the hotkey; captured at the end of the frame loop iteration.
+extern bool screenshotPending;
 extern bool skipNextFpsUpdate;
 
 //---------------------------------------------------------
@@ -102,11 +88,13 @@ void impl3dsSaveCheats();
 
 void impl3dsSwapJoypads();
 
-void impl3dsPrepareScreenshot(float scale = 1.0f, bool centered = true);
-// RGB8 capture; pixels needs SNES_WIDTH * SNES_HEIGHT_EXTENDED * 3 bytes.
-void impl3dsCaptureScreenshot(u8* pixels, int* width, int* height);
-// Renders a half-size capture into swizzled RGB565.
-bool impl3dsCaptureThumbnail(u16* pixels, size_t pixelsCapacity, int* width, int* height);
+// Call between frames, where SNES_MAIN holds the frame on screen.
+// RGB8 of the SNES frame, or of the whole game screen with ScreenshotFullScreen.
+// pixels needs SCREEN_TOP_WIDTH * 2 * SCREEN_HEIGHT * 3 bytes;
+// doubleRows keeps the aspect ratio of 512-wide frames and wide mode.
+void impl3dsCaptureScreenshot(u8* pixels, int* width, int* height, bool* doubleRows);
+// Half-size RGB565 of the SNES frame, column-major, bottom row first.
+void impl3dsCaptureThumbnail(u16* pixels, int* width, int* height);
 
 void impl3dsUpdateUiAssets();
 
@@ -119,8 +107,8 @@ void impl3dsFlushScreen(gfxScreen_t screen, bool isTopStereo = false, bool isWid
 void impl3dsInvalidateScreen(gfxScreen_t screen, bool isTopStereo = false, bool isWide = false);
 void impl3dsClearTopFramebuffers();
 
-// screenshotRegion overrides the viewport and suppresses overlays.
-void impl3dsSceneRender(bool firstFrame, bool paused = false, const ScreenshotRegion* screenshotRegion = nullptr);
+// screenshot: draw as displayed, without notifications or parallax.
+void impl3dsSceneRender(bool firstFrame, bool paused = false, bool screenshot = false);
 bool impl3dsPauseAnimationRunning();
 bool impl3dsHasPendingSnesDraw();
 

@@ -239,6 +239,7 @@ typedef struct {
 
     bool                AutoSavestate;          // Automatically save the the current state when the emulator is closed or the game is changed
     bool                SaveStateScreenshots;   // Store a thumbnail in each slot savestate
+    bool                ScreenshotFullScreen;   // Capture the whole game screen instead of the SNES image
     bool                OverwriteSavestatesWithoutAsking;   // Opt-in: skip confirmation dialog
     bool                OverwriteAssetsWithoutAsking;       // Opt-in: skip confirmation dialog
     

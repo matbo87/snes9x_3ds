@@ -42,7 +42,7 @@
 #include "shader_mode7_shbin.h"
 #include "shader_screen_shbin.h"
 
-S9xScreenshot screenshot = {0};
+bool screenshotPending = false;
 bool skipNextFpsUpdate = false;
 
 extern SCheatData Cheat;
@@ -804,7 +804,7 @@ static void impl3dsDrawScreenChroma(SVertexList *list, int saturation, bool blee
 
 static void impl3dsSceneRenderEye(bool firstFrame, bool paused, float pauseProgress, SVertexList *list,
 	const GameScreenViewport &gameScreenViewport, bool drawBackground, int stripCount, int saturation, bool bleed, float xOffset,
-	bool drawOverlays = true) {
+	bool drawNotifs = true) {
 
 	gpu3dsSetDefaultRenderState(SPROGRAM_SCREEN, false);
 
@@ -816,7 +816,7 @@ static void impl3dsSceneRenderEye(bool firstFrame, bool paused, float pauseProgr
 	bool curved = stripCount > 0 && settings3DS.CrtCurvature != Setting::CrtCurvature::Off;
 
 	// With an overlay, fill around the curved picture with black instead of the background.
-	if (curved && drawBackground && drawOverlays && img3dsIsGameOverlayActive()) {
+	if (curved && drawBackground && img3dsIsGameOverlayActive()) {
 		gpu3dsAddQuadRect(gameScreenViewport.sx0, gameScreenViewport.sy0,
 			gameScreenViewport.sx1, gameScreenViewport.sy1, 0, 0, 0, 0xff);
 		GPU3DS.currentRenderState.textureEnv = TEX_ENV_REPLACE_COLOR;
@@ -864,13 +864,13 @@ static void impl3dsSceneRenderEye(bool firstFrame, bool paused, float pauseProgr
 		gpu3dsDraw(list, NULL, list->count);
 	}
 
-	if (drawOverlays) {
-		img3dsDrawGameOverlay(UI_OVERLAY, gameScreenViewport.sWidth, gameScreenViewport.cHeight);
+	img3dsDrawGameOverlay(UI_OVERLAY, gameScreenViewport.sWidth, gameScreenViewport.cHeight);
 
-		if (paused) {
-			img3dsDrawPause(UI_PAUSE, pauseProgress, PAUSE_ANIMATION_Y_OFFSET * (1.0f - pauseProgress));
-		}
+	if (paused) {
+		img3dsDrawPause(UI_PAUSE, pauseProgress, PAUSE_ANIMATION_Y_OFFSET * (1.0f - pauseProgress));
+	}
 
+	if (drawNotifs) {
 		notif3dsDraw(UI_NOTIF_MSG);
 		notif3dsDrawRich();
 		notif3dsDrawIndicators();
@@ -878,31 +878,11 @@ static void impl3dsSceneRenderEye(bool firstFrame, bool paused, float pauseProgr
 	}
 }
 
-void impl3dsSceneRender(bool firstFrame, bool paused, const ScreenshotRegion* screenshotRegion) {
+void impl3dsSceneRender(bool firstFrame, bool paused, bool screenshot) {
 	SVertexList *list = &GPU3DS.vertices[VBO_SCREEN];
     GameScreenViewport gameScreenViewport = {0};
 	// A screenshot render must not reset the menu's pause animation.
-	float pauseProgress = screenshotRegion ? 1.0f : impl3dsGetPauseAnimationProgress(paused);
-
-    if (screenshotRegion) {
-		gameScreenViewport.sWidth = screenshotRegion->width;
-		gameScreenViewport.sHeight = screenshotRegion->height;
-		gameScreenViewport.cHeight = screenshotRegion->height;
-		gameScreenViewport.sx0 = screenshotRegion->x;
-		gameScreenViewport.sy0 = screenshotRegion->y;
-        gameScreenViewport.sx1 = gameScreenViewport.sx0 + gameScreenViewport.sWidth;
-        gameScreenViewport.sy1 = gameScreenViewport.sy0 + gameScreenViewport.cHeight;
-        gameScreenViewport.tx0 = 0.0f;
-        gameScreenViewport.ty0 = 0.0f;
-        gameScreenViewport.tx1 = static_cast<float>(GPU3DSExt.renderWidth);
-        gameScreenViewport.ty1 = static_cast<float>(PPU.ScreenHeight);
-
-        GPU3DS.activeSide = GFX_LEFT;
-        // Capture the game before CRT effects and overlays.
-        impl3dsSceneRenderEye(firstFrame, paused, pauseProgress, list, gameScreenViewport, false, 0, 0, false, 0.0f, false);
-		
-        return;
-    }
+	float pauseProgress = screenshot ? 1.0f : impl3dsGetPauseAnimationProgress(paused);
 
 	gameScreenViewport.sWidth = settings3DS.StretchWidth;
 	gameScreenViewport.sHeight = settings3DS.StretchHeight == -1 ? PPU.ScreenHeight : settings3DS.StretchHeight;
@@ -967,7 +947,8 @@ void impl3dsSceneRender(bool firstFrame, bool paused, const ScreenshotRegion* sc
 
 	bool isFullScreen = gameScreenViewport.sWidth >= settings3DS.GameScreenWidth && gameScreenViewport.cHeight >= SCREEN_HEIGHT;
 	bool drawBackground = !isFullScreen;
-	float iod = gpu3dsGetIOD();
+	// Screenshots read only the left eye, so draw it without parallax.
+	float iod = screenshot ? 0.0f : gpu3dsGetIOD();
 	bool renderRightEye = iod != 0.0f;
 
 	bool curved = settings3DS.CrtCurvature != Setting::CrtCurvature::Off;
@@ -989,7 +970,7 @@ void impl3dsSceneRender(bool firstFrame, bool paused, const ScreenshotRegion* sc
 
 	GPU3DS.activeSide = GFX_LEFT;
 	impl3dsSceneRenderEye(firstFrame, paused, pauseProgress, list, gameScreenViewport, drawBackground,
-		stripCount, settings3DS.Saturation, settings3DS.CrtBleed, -iod);
+		stripCount, settings3DS.Saturation, settings3DS.CrtBleed, -iod, !screenshot);
 
 	if (renderRightEye) {
 		GPU3DS.activeSide = GFX_RIGHT;
@@ -1015,15 +996,13 @@ bool impl3dsHasPendingSnesDraw() {
 	return pendingSnesDraw;
 }
 
-// Capturing Mode 7 can overwrite the game texture with nearest filtering.
-static bool snesScreenNeedsRedraw = false;
-
-// The layer list still holds the frame on screen here, so a screenshot re-renders it.
+// SNES_MAIN holds the frame on screen here; the next iteration draws over it.
 static void impl3dsScanInput() {
 	input3dsScanInputForEmulation();
-	// Capture before the next frame resets the layer list.
-	if (screenshot.pending)
+	if (screenshotPending) {
+		screenshotPending = false;
 		sav3dsTakeScreenshot();
+	}
 }
 
 static void impl3dsRepaintFrame() {
@@ -1031,17 +1010,13 @@ static void impl3dsRepaintFrame() {
 	notif3dsTick();
 	bool toastVisible = notif3dsIsToastVisible();
 	// Repaint once after the last toast hides to erase it.
-	bool repaint = toastVisible || toastWasVisible || snesScreenNeedsRedraw;
+	bool repaint = toastVisible || toastWasVisible;
 	toastWasVisible = toastVisible;
 	if (!repaint)
 		return;
 	notif3dsSync();
 
-	bool redrawSnesScreen = snesScreenNeedsRedraw;
-	snesScreenNeedsRedraw = false;
-	gpu3dsFrameBegin(0, redrawSnesScreen);
-		if (redrawSnesScreen)
-			gpu3dsDrawSnesScreen();
+	gpu3dsFrameBegin();
 		impl3dsSceneRender(false);
 	gpu3dsFrameEnd();
 }
@@ -1073,7 +1048,6 @@ void impl3dsRunOneFrame(bool firstFrame, bool skipDrawingFrame)
 			t3dsStartTimer(TIMER_DRAW_SNES_SCREEN);
 			gpu3dsDrawSnesScreen();
 			t3dsStopTimer(TIMER_DRAW_SNES_SCREEN);
-			snesScreenNeedsRedraw = false;
 		}
 
 		if (firstFrame || pendingSnesDraw) {
@@ -1151,89 +1125,43 @@ void impl3dsSwapJoypads() {
     notif3dsTrigger(Notif::ControllerSwapped, Notif::Type::Info);
 }
 
-static ScreenshotRegion impl3dsGetScreenshotRegion(float scale, bool centered) {
-	ScreenshotRegion screenshotRegion;
-	screenshotRegion.scale = scale;
-	screenshotRegion.width = SNES_WIDTH * scale;
-	screenshotRegion.height = PPU.ScreenHeight * scale;
+void impl3dsCaptureScreenshot(u8* pixels, int* width, int* height, bool* doubleRows) {
+	skipNextFpsUpdate = true;
 
-	if (centered) {
-        screenshotRegion.x = (settings3DS.GameScreenWidth - screenshotRegion.width) / 2;
-		screenshotRegion.y = (SCREEN_HEIGHT - screenshotRegion.height) / 2;
-	} else {
-        screenshotRegion.x = settings3DS.GameScreenWidth - screenshotRegion.width;
-		screenshotRegion.y = SCREEN_HEIGHT - screenshotRegion.height;
+	if (!settings3DS.ScreenshotFullScreen) {
+		*width = GPU3DSExt.renderWidth;
+		*height = PPU.ScreenHeight;
+		*doubleRows = *width > SNES_WIDTH;
+		img3dsCaptureTexture(pixels, SNES_MAIN, *width, *height);
+		return;
 	}
-	return screenshotRegion;
-}
 
-void impl3dsPrepareScreenshot(float scale, bool centered) {
-	if (screenshot.pending) return;
-
-	screenshot.region = impl3dsGetScreenshotRegion(scale, centered);
-	screenshot.pending = true;
-}
-
-static void impl3dsReadBackScreenshotFrame(const ScreenshotRegion& screenshotRegion) {
-	GPU3DS.screenshotScale = screenshotRegion.scale;
-	gpu3dsFrameBegin(0, true);
+	const bool isWide = gfxIsWide();
+	gpu3dsFrameBegin();
 	// Wait for the pending swap so capture cannot draw into the visible buffer.
 	if (gspIsPresentPending(settings3DS.GameScreen))
 		gpu3dsWaitForVBlank(settings3DS.GameScreen);
-
-	if (settings3DS.Mode7BilinearFilter) {
-		gpu3dsDrawSnesScreen();
-		snesScreenNeedsRedraw = true;
-	}
-
-	impl3dsSceneRender(true, false, &screenshotRegion);
+	impl3dsSceneRender(true, false, true);
 	gpu3dsFrameEnd();
-	GPU3DS.screenshotScale = 0.0f;
-	// SNES_MAIN may still have the screenshot filter.
-	gpu3dsInvalidateTextureBind();
-
 	gpu3dsWaitForRenderQueue();
 
-    // Undo the buffer swap that C3D_FrameEnd performed internally
-    // so gfxGetFramebuffer returns the buffer the GPU just wrote to.
-    gfxScreenSwapBuffers(settings3DS.GameScreen, gpu3dsGetIOD() != 0.0f);
+	// Undo the buffer swap that C3D_FrameEnd performed internally
+	// so gfxGetFramebuffer returns the buffer the GPU just wrote to.
+	gfxScreenSwapBuffers(settings3DS.GameScreen, gpu3dsGetIOD() != 0.0f);
+	impl3dsInvalidateScreen(settings3DS.GameScreen, false, isWide);
 
-    impl3dsInvalidateScreen(settings3DS.GameScreen, false, gfxIsWide());
-}
-
-static void impl3dsFinishScreenshot() {
+	*width = settings3DS.GameScreenWidth * (isWide ? 2 : 1);
+	*height = SCREEN_HEIGHT;
+	*doubleRows = isWide;
+	img3dsCaptureScreen(pixels, *width, settings3DS.GameScreen);
 	menu3dsSetScreenDirty();
-    skipNextFpsUpdate = true;
 }
 
-void impl3dsCaptureScreenshot(u8* pixels, int* width, int* height) {
-	// Preserve the region selected by a pending hotkey capture.
-	impl3dsPrepareScreenshot();
-	const ScreenshotRegion screenshotRegion = screenshot.region;
-	screenshot.pending = false;
-
-	impl3dsReadBackScreenshotFrame(screenshotRegion);
-
-	img3dsCaptureScreenRegion(pixels, screenshotRegion.width, screenshotRegion.height, screenshotRegion.x, screenshotRegion.y, settings3DS.GameScreen, gfxIsWide());
-	impl3dsFinishScreenshot();
-
-	*width = screenshotRegion.width;
-	*height = screenshotRegion.height;
-}
-
-bool impl3dsCaptureThumbnail(u16* pixels, size_t pixelsCapacity, int* width, int* height) {
-	const ScreenshotRegion screenshotRegion = impl3dsGetScreenshotRegion(0.5f, true);
-	if ((size_t)screenshotRegion.width * screenshotRegion.height * sizeof(u16) > pixelsCapacity) {
-		return false;
-	}
-
-	impl3dsReadBackScreenshotFrame(screenshotRegion);
-	img3dsCaptureScreenRegionRgb565(pixels, screenshotRegion.width, screenshotRegion.height, screenshotRegion.x, screenshotRegion.y, settings3DS.GameScreen, gfxIsWide());
-	impl3dsFinishScreenshot();
-
-	*width = screenshotRegion.width;
-	*height = screenshotRegion.height;
-	return true;
+void impl3dsCaptureThumbnail(u16* pixels, int* width, int* height) {
+	*width = SNES_WIDTH / 2;
+	*height = PPU.ScreenHeight / 2;
+	img3dsCaptureTextureRgb565(pixels, SNES_MAIN, GPU3DSExt.renderWidth, *width, *height);
+	skipNextFpsUpdate = true;
 }
 
 //=============================================================================

@@ -265,26 +265,23 @@ static bool img3dsLoadPngToVram(SGPU_TEXTURE_ID textureId, const char* path) {
 
     int tx = (int)(subTex->left * tex->width);
     int ty = (int)((1.0f - subTex->top) * tex->height);
-    u32* src = (u32*)g_fileBuffer;
+    const u32* src = (const u32*)g_fileBuffer;
 
+    // Convert on the CPU: a linear-to-tiled transfer that converts formats hangs on hardware.
     if (transferFormat == GX_TRANSFER_FMT_RGB565) {
         u16* dst = (u16*)g_texUploadBuffer + (ty * tex->width) + tx;
-        int dstStride = tex->width - width;
         for (int y = 0; y < height; y++) {
-            for (int x = 0; x < width; x++) {
-                *dst++ = rgba8ToRgb565(*src++);
-            }
-            dst += dstStride;
+            for (int x = 0; x < width; x++)
+                dst[x] = rgba8ToRgb565(*src++);
+            dst += tex->width;
         }
     } else {
-         // RGBA8
         u32* dst = (u32*)g_texUploadBuffer + (ty * tex->width) + tx;
-        int dstStride = tex->width - width;
         for (int y = 0; y < height; y++) {
-            for (int x = 0; x < width; x++) {
-                *dst++ = __builtin_bswap32(*src++);
-            }
-            dst += dstStride;
+            // PNG bytes are R, G, B, A; GPU RGBA8 is A, B, G, R.
+            for (int x = 0; x < width; x++)
+                dst[x] = __builtin_bswap32(*src++);
+            dst += tex->width;
         }
     }
 
@@ -793,62 +790,77 @@ void img3dsInvalidateStateThumbnail(int slot) {
     stateThumbs[slot - 1].key = IMG_CACHE_KEY_NONE;
 }
 
-// Writes the RGB of one BGR framebuffer pixel. In wide mode the physical top
-// framebuffer is 800px: average the doubled column pair back down, so the
-// image keeps its normal dimensions.
-static inline void img3dsReadScreenPixel(const u8* src, int stride, bool isWide, u8* rgb) {
-    if (isWide) {
-        const u8* src2 = src + stride;
-        rgb[0] = (src[2] + src2[2]) >> 1;
-        rgb[1] = (src[1] + src2[1]) >> 1;
-        rgb[2] = (src[0] + src2[0]) >> 1;
-    } else {
-        rgb[0] = src[2];
-        rgb[1] = src[1];
-        rgb[2] = src[0];
-    }
-}
-
-void img3dsCaptureScreenRegion(u8* dst,
-    int width, int height, int x0, int y0, gfxScreen_t screen, bool isWide) {
-    u8* fb = (u8*)gfxGetFramebuffer(screen, GFX_LEFT, NULL, NULL);
+void img3dsCaptureScreen(u8* dst, int width, gfxScreen_t screen) {
+    const u8* fb = (u8*)gfxGetFramebuffer(screen, GFX_LEFT, NULL, NULL);
 
     const int bpp = gpu3dsGetPixelSize(GPU_RGB8);
     const int stride = SCREEN_HEIGHT * bpp;
-    const int xStep = isWide ? 2 : 1;
 
-    for (int y = 0; y < height; y++) {
-        int img_y = y0 + y;
-        int col = SCREEN_HEIGHT - 1 - img_y;
-        u8* src = fb + (x0 * xStep * stride) + (col * bpp);
-
-        u8* dstRow = dst + (y * width * bpp);
-
+    for (int y = 0; y < SCREEN_HEIGHT; y++) {
+        const u8* src = fb + (SCREEN_HEIGHT - 1 - y) * bpp;
         for (int x = 0; x < width; x++) {
-            img3dsReadScreenPixel(src, stride, isWide, dstRow);
-            dstRow += bpp;
-            src += stride * xStep;
+            // RGB8 is stored as B, G, R.
+            *dst++ = src[2];
+            *dst++ = src[1];
+            *dst++ = src[0];
+            src += stride;
         }
     }
 }
 
-void img3dsCaptureScreenRegionRgb565(u16* dst,
-    int width, int height, int x0, int y0, gfxScreen_t screen, bool isWide) {
-    u8* fb = (u8*)gfxGetFramebuffer(screen, GFX_LEFT, NULL, NULL);
-
+// Transfers a render-target texture into g_texUploadBuffer as linear B, G, R rows,
+// texture row 0 (v = 0) first. Returns the row stride in bytes.
+static int img3dsTransferTexture(SGPU_TEXTURE_ID id) {
+    C3D_Tex* tex = &GPU3DS.textures[id].tex;
     const int bpp = gpu3dsGetPixelSize(GPU_RGB8);
-    const int stride = SCREEN_HEIGHT * bpp;
-    const int xStep = isWide ? 2 : 1;
-    const u8* bottomRow = fb + (SCREEN_HEIGHT - y0 - height) * bpp;
+    const size_t size = tex->width * tex->height * bpp;
+
+    // Clean first so no dirty line is written back over the transfer output.
+    GSPGPU_FlushDataCache(g_texUploadBuffer, size);
+    C3D_SyncDisplayTransfer(
+        (u32*)tex->data, GX_BUFFER_DIM(tex->width, tex->height),
+        (u32*)g_texUploadBuffer, GX_BUFFER_DIM(tex->width, tex->height),
+        GX_TRANSFER_FLIP_VERT(1) | GX_TRANSFER_OUT_TILED(0) |
+        GX_TRANSFER_IN_FORMAT(GX_TRANSFER_FMT_RGBA8) | GX_TRANSFER_OUT_FORMAT(GX_TRANSFER_FMT_RGB8)
+    );
+    // The sync call's PPF wait can return early on a stale event; the queue wait cannot.
+    gpu3dsWaitForRenderQueue();
+    GSPGPU_InvalidateDataCache(g_texUploadBuffer, size);
+
+    return tex->width * bpp;
+}
+
+void img3dsCaptureTexture(u8* dst, SGPU_TEXTURE_ID id, int width, int height) {
+    const int stride = img3dsTransferTexture(id);
+    const int bpp = gpu3dsGetPixelSize(GPU_RGB8);
+
+    for (int y = 0; y < height; y++) {
+        const u8* src = g_texUploadBuffer + y * stride;
+        for (int x = 0; x < width; x++) {
+            *dst++ = src[2];
+            *dst++ = src[1];
+            *dst++ = src[0];
+            src += bpp;
+        }
+    }
+}
+
+void img3dsCaptureTextureRgb565(u16* dst, SGPU_TEXTURE_ID id, int srcWidth, int width, int height) {
+    const int stride = img3dsTransferTexture(id);
+    const int bpp = gpu3dsGetPixelSize(GPU_RGB8);
+    const int xScale = srcWidth / width;
+    const u32 count = xScale * 2;
 
     for (int x = 0; x < width; x++) {
-        const u8* src = bottomRow + (x0 + x) * xStep * stride;
-
-        for (int i = 0; i < height; i++) {
-            u8 rgb[3];
-            img3dsReadScreenPixel(src, stride, isWide, rgb);
-            *dst++ = rgba8ToRgb565(rgb[0] | (rgb[1] << 8) | (rgb[2] << 16));
-            src += bpp;
+        for (int y = height - 1; y >= 0; y--) {
+            const u8* src = g_texUploadBuffer + y * 2 * stride + x * xScale * bpp;
+            u32 b = 0, g = 0, r = 0;
+            for (int i = 0; i < xScale; i++, src += bpp) {
+                b += src[0] + src[stride];
+                g += src[1] + src[stride + 1];
+                r += src[2] + src[stride + 2];
+            }
+            *dst++ = rgba8ToRgb565((r / count) | ((g / count) << 8) | ((b / count) << 16));
         }
     }
 }

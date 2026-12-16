@@ -126,7 +126,7 @@ bool decodePngFromMemory(const u8* data, size_t length, int& outWidth, int& outH
 
     return pngTransformAndDecode(png, outWidth, outHeight, maxBytes);
 }
-bool savePng(FILE* fp, const u8* pixels, int width, int height, bool hasAlpha) {
+bool savePng(FILE* fp, const u8* pixels, int width, int height, bool hasAlpha, bool doubleRows) {
     if (!fp || !pixels || width <= 0 || height <= 0) return false;
 
     int bytes_per_pixel = hasAlpha ? 4 : 3;
@@ -150,7 +150,7 @@ bool savePng(FILE* fp, const u8* pixels, int width, int height, bool hasAlpha) {
         png.getPng(),
         png.getInfo(),
         width,
-        height,
+        doubleRows ? height * 2 : height,
         8,
         hasAlpha ? PNG_COLOR_TYPE_RGBA : PNG_COLOR_TYPE_RGB,
         PNG_INTERLACE_NONE,
@@ -164,7 +164,10 @@ bool savePng(FILE* fp, const u8* pixels, int width, int height, bool hasAlpha) {
 
     for (int y = 0; y < height; y++) {
         // cast needed because libpng expects non-const, though it doesn't modify it
-        png_write_row(png.getPng(), (png_bytep)(pixels + (y * stride)));
+        png_bytep row = (png_bytep)(pixels + (y * stride));
+        png_write_row(png.getPng(), row);
+        if (doubleRows)
+            png_write_row(png.getPng(), row);
     }
 
     png_write_end(png.getPng(), NULL);

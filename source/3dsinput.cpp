@@ -181,7 +181,7 @@ u32 input3dsScanInputForEmulation()
             skipHotkeys = true;
             hotkeyHandled = true;
             // The caller checks for a pending capture as soon as this scan returns.
-            screenshot.pending = false;
+            screenshotPending = false;
         }
     }
     
@@ -204,7 +204,7 @@ u32 input3dsScanInputForEmulation()
         else if (input3dsIsHotkeyPressed(HOTKEY_SAVE_SLOT_PREV, keysDown))
             sav3dsSelectSlot(-1);
         else if (input3dsIsHotkeyPressed(HOTKEY_SCREENSHOT, keysDown))
-            impl3dsPrepareScreenshot();
+            screenshotPending = true;
         else if (input3dsIsHotkeyPressed(HOTKEY_SWAP_CONTROLLERS, keysDown))
             impl3dsSwapJoypads();
         else if (input3dsIsHotkeyPressed(HOTKEY_FAST_FORWARD_TOGGLE, keysDown))

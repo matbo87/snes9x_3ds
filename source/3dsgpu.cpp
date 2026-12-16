@@ -1179,12 +1179,7 @@ void gpu3dsBindTexture(SGPU_TEXTURE_ID textureId, int unit)
     
     if (textureId == SNES_MAIN)
     {
-        GPU_TEXTURE_FILTER_PARAM filter;
-        if (GPU3DS.screenshotScale) {
-            filter = GPU3DS.screenshotScale != 1.0f ? GPU_LINEAR : GPU_NEAREST;
-        } else {
-            filter = gpu3dsScreenFilter();
-        }
+        GPU_TEXTURE_FILTER_PARAM filter = gpu3dsScreenFilter();
 
 	    C3D_TexSetFilter(&texture->tex, filter, filter);
     }
@@ -1193,10 +1188,7 @@ void gpu3dsBindTexture(SGPU_TEXTURE_ID textureId, int unit)
         GPU_TEXTURE_WRAP_PARAM wrap = PPU.Mode7Repeat == 0 ? GPU_REPEAT : GPU_CLAMP_TO_BORDER;
         C3D_TexSetWrap(&texture->tex, wrap, wrap);
 
-        GPU_TEXTURE_FILTER_PARAM m7filter =
-            (!GPU3DS.screenshotScale && settings3DS.Mode7BilinearFilter)
-            ? GPU_LINEAR
-            : GPU_NEAREST;
+        GPU_TEXTURE_FILTER_PARAM m7filter = settings3DS.Mode7BilinearFilter ? GPU_LINEAR : GPU_NEAREST;
 
         C3D_TexSetFilter(&texture->tex, m7filter, m7filter);
     }

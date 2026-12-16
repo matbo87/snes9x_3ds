@@ -592,6 +592,8 @@ void makeEmulatorMenu(std::vector<SMenuItem>& items, std::vector<SMenuTab>& menu
             menu3dsHideDialog(dialogTab, isDialog, currentMenuTab, menuTabs);
 
         }, MenuItemType::Action, "  Take Screenshot"_s, ""_s);
+        AddMenuCheckbox(items, "  Capture whole screen"_s, settings3DS.ScreenshotFullScreen,
+            []( int val ) { CheckAndUpdateToggle( settings3DS.ScreenshotFullScreen, val ); });
 
         AddMenuSpacer(items);
 
@@ -1707,6 +1709,7 @@ static void settingsReadWriteGlobalList(BufferedFileWriter& stream, bool writeMo
         config3dsReadWriteInt32(stream, writeMode, "Saturation=%d\n", &settings3DS.Saturation, 0, SATURATION_MAX);
         config3dsReadWriteInt32(stream, writeMode, "CrtVignette=%d\n", &settings3DS.CrtVignette, 0, CRT_VIGNETTE_MAX);
         config3dsReadWriteEnum(stream, writeMode, "CrtBleed=%d\n", &settings3DS.CrtBleed, 0, 1);
+        config3dsReadWriteEnum(stream, writeMode, "ScreenshotFullScreen=%d\n", &settings3DS.ScreenshotFullScreen, 0, 1);
     }
 }
 

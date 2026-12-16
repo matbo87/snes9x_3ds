@@ -31,6 +31,7 @@ void settings3dsResetGlobalDefaults() {
     settings3DS.Font  = Setting::Font::Tempesta;
     settings3DS.GameThumbnailType = Setting::ThumbnailMode::None;
     settings3DS.SaveStateScreenshots = true;
+    settings3DS.ScreenshotFullScreen = false;
     settings3DS.OverwriteSavestatesWithoutAsking = false;
     settings3DS.OverwriteAssetsWithoutAsking = false;
     settings3DS.UpdaterAutoCheck = false;
