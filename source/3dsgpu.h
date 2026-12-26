@@ -136,6 +136,7 @@ typedef enum
     ALPHA_TEST_NE_ZERO,
     ALPHA_TEST_GTE_0_5,
     ALPHA_TEST_GTE_1_0,
+    ALPHA_TEST_LT_1_0,
     ALPHA_TEST_UNSET,
 } SGPU_ALPHA_TEST;
 
@@ -322,6 +323,7 @@ void gpu3dsPrepareListForNextFrame(SVertexList *list, bool swap = false);
 
 void gpu3dsEnableAlphaTestNotEqualsZero();
 void gpu3dsEnableAlphaTestGreaterThanEquals(uint8 alpha);
+void gpu3dsEnableAlphaTestLessThan(uint8 alpha);
 void gpu3dsDisableAlphaTest();
 
 void gpu3dsEnableDepthTest();

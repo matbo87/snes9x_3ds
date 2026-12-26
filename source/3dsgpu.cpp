@@ -462,6 +462,9 @@ void gpu3dsSetFragmentOperations(SGPURenderState *state, u64 diff) {
             case ALPHA_TEST_NE_ZERO:
                 gpu3dsEnableAlphaTestNotEqualsZero();
                 break;
+            case ALPHA_TEST_LT_1_0:
+                gpu3dsEnableAlphaTestLessThan(0xf0);
+                break;
             default:
                 gpu3dsEnableAlphaTestGreaterThanEquals(state->alphaTest == ALPHA_TEST_GTE_0_5 ? 0x7f : 0xf0);
                 break;
@@ -760,6 +763,11 @@ void gpu3dsEnableAlphaTestNotEqualsZero()
 void gpu3dsEnableAlphaTestGreaterThanEquals(uint8 alpha)
 {
     C3D_AlphaTest(true, GPU_GEQUAL, alpha);
+}
+
+void gpu3dsEnableAlphaTestLessThan(uint8 alpha)
+{
+    C3D_AlphaTest(true, GPU_LESS, alpha);
 }
 
 void gpu3dsDisableAlphaTest()
@@ -1079,23 +1087,25 @@ void gpu3dsDisableAlphaBlendingKeepDestAlpha()
     );
 }
 
+// Keeps the dest alpha, so the same pixels can be blended more than once.
 void gpu3dsEnableAdditiveBlending()
 {
     C3D_AlphaBlend(
         GPU_BLEND_ADD,
         GPU_BLEND_ADD,
         GPU_DST_ALPHA, GPU_ONE,
-        GPU_ONE, GPU_ZERO
+        GPU_ZERO, GPU_ONE
     );
 }
 
+// Keeps the dest alpha, like additive blending.
 void gpu3dsEnableSubtractiveBlending()
 {
 	C3D_AlphaBlend(
         GPU_BLEND_REVERSE_SUBTRACT,
         GPU_BLEND_ADD,
         GPU_DST_ALPHA, GPU_ONE,
-        GPU_ONE, GPU_ZERO
+        GPU_ZERO, GPU_ONE
     );
 }
 

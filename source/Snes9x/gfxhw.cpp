@@ -246,6 +246,19 @@ inline void __attribute__((always_inline)) S9xAddVerticalSection(VERTICAL_SECTIO
 // minor performance improvement by merging sections with same color to reduce draw calls
 //-----------------------------------------------------------
 
+// The SNES doesn't halve over the sub backdrop, so it needs its own pass unless it's black.
+inline bool S9xSubBackdropMarked() {
+	if (!(GFX.r2131 & 0x40) || !(GFX.r2130 & 2) || PPU.BGMode == 5 || PPU.BGMode == 6 || GFX.Pseudo)
+		return false;
+
+	for (int i = 0; i < IPPU.FixedColorSections.Count; i++) {
+		if (IPPU.FixedColorSections.Section[i].Value != 0xff)
+			return true;
+	}
+
+	return false;
+}
+
 inline void S9xUpdateBackdropSections(bool fixedColor, bool onSub, int depth) {
 	VerticalSections *verticalSections = fixedColor ? &IPPU.FixedColorSections : &IPPU.BackdropColorSections;
 
@@ -261,6 +274,10 @@ inline void S9xUpdateBackdropSections(bool fixedColor, bool onSub, int depth) {
 		: NULL;
 
 	bool skipBackdropValue = !fixedColor && (GFX.r2130 & 0xc0) == 0xc0;
+	bool marked = onSub && S9xSubBackdropMarked();
+
+	if (marked)
+		depth = ALPHA_1_0;
 
 	DrawableSectionValue value;
 	DrawableSectionRenderState state;
@@ -288,7 +305,8 @@ inline void S9xUpdateBackdropSections(bool fixedColor, bool onSub, int depth) {
 			// Transparent fix: clear subscreen backdrop when fixed color is default black.
 			// Prevents ugly dark tint with div/2 blending.
 			// (Chrono Trigger Leene Square, Secret of Mana grass)
-			if (section->Value == 0xff)
+			// A marked backdrop is never halved, and must not fall into the halved pass.
+			if (section->Value == 0xff && !marked)
 			{
 				value.color = 0;
 				value.v2 = depth & 0xfff;
@@ -3436,7 +3454,8 @@ inline void S9xUpdateColorMathSections()
 	if (modeHiRes || modeSub)
 	{
 		state.textureEnv = TEX_ENV_REPLACE_TEXTURE0;
-		value.color = 0;
+		// unused as a colour here: nonzero if the sub backdrop needs its own pass
+		value.color = S9xSubBackdropMarked();
 	}
 	else
 	{
@@ -3560,7 +3579,27 @@ void S9xCommitClipToBlackAndColorMathSections() {
 				renderState.textureBind = SNES_SUB;
 				renderState.stencilTest = section->value.v2;
 				renderState.alphaBlending = (SGPU_ALPHA_BLENDINGMODE)section->state.alphaBlending;
-				gpu3dsCommitLayerSection(VBO_SCENE_TILE, LAYER_COLOR_MATH, &renderState);
+
+				if (!section->value.color) {
+					gpu3dsCommitLayerSection(VBO_SCENE_TILE, LAYER_COLOR_MATH, &renderState);
+				} else {
+					// sub layers: halved
+					renderState.alphaTest = ALPHA_TEST_LT_1_0;
+					gpu3dsCommitLayerSection(VBO_SCENE_TILE, LAYER_COLOR_MATH, &renderState);
+
+					// sub backdrop: unhalved, as two blends weighted by the main alpha (0.5)
+					for (int k = 0; k < 2; k++)
+						gpu3dsAddTileVertexes(0, section->startY, renderWidth, section->endY + 1,
+							0, section->startY, renderWidth, section->endY + 1, 0);
+
+					renderState.alphaTest = ALPHA_TEST_GTE_1_0;
+					renderState.alphaBlending = renderState.alphaBlending == ALPHA_BLENDING_SUB_DIV2
+						? ALPHA_BLENDING_SUB
+						: ALPHA_BLENDING_ADD;
+					gpu3dsCommitLayerSection(VBO_SCENE_TILE, LAYER_COLOR_MATH, &renderState);
+
+					renderState.alphaTest = ALPHA_TEST_NE_ZERO;
+				}
 			}
 			else
 			{				
