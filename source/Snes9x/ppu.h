@@ -90,6 +90,7 @@ struct InternalPPU {
     uint32 Mode7PaletteDirtyFlag;
     uint8  Mode7Prepared;
     uint8  Mode7EXTBGFlag;
+    uint8  Mode7DirectColourFlag;
 
     bool   Mode7CharUsed [256];
     bool   Mode7CharUsedValid = false;

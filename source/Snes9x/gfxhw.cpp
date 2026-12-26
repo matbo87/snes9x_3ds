@@ -717,12 +717,15 @@ inline void __attribute__((always_inline)) S9xCommitLayerSection(bool reuseVerti
 	gpu3dsCommitLayerSection(VBO_SCENE_TILE, (LAYER_ID)layer, &renderState, sub, reuseVertices);
 }
 
-inline void __attribute__((always_inline)) S9xCommitMode7LayerSection(bool reuseVertices, int layer, bool sub, SGPU_TEXTURE_ID texture, SGPU_ALPHA_TEST alphaTest) {
+// highPriority: EXTBG BG2 pass that keeps only pixels with the priority bit set
+inline void __attribute__((always_inline)) S9xCommitMode7LayerSection(bool reuseVertices, int layer, bool sub, SGPU_TEXTURE_ID texture, bool highPriority) {
 	renderState.textureBind = texture;
 	renderState.stencilTest = S9xComputeAndEnableStencilFunction(layer, sub);
-	renderState.alphaTest = alphaTest;
+	renderState.alphaTest = ALPHA_TEST_NE_ZERO;
+	renderState.textureEnv = highPriority ? TEX_ENV_MODE7_HIGH_PRIORITY : TEX_ENV_REPLACE_TEXTURE0_COLOR_ALPHA;
 
 	gpu3dsCommitLayerSection(VBO_SCENE_MODE7_LINE, (LAYER_ID)layer, &renderState, sub, reuseVertices);
+	renderState.textureEnv = TEX_ENV_REPLACE_TEXTURE0_COLOR_ALPHA;
 }
 
 //-------------------------------------------------------------------
@@ -2997,7 +3000,9 @@ void S9xPrepareMode7CheckAndUpdateCharTiles()
 			GFX.ScreenColors128[i] = GFX.ScreenRGB555toRGBA4[GFX.ScreenColors[i]] & 0xfffe;		
 		// High priority 	
 		for (int i = 0; i < 128; i++)
-			GFX.ScreenColors128[i + 128] = GFX.ScreenRGB555toRGBA4[GFX.ScreenColors[i]];		
+			GFX.ScreenColors128[i + 128] = GFX.ScreenRGB555toRGBA4[IPPU.ScreenColors[i]];		
+		// 0x80 is BG2 colour 0 with the priority bit: transparent
+		GFX.ScreenColors128[128] = 0;
 
 		// Ext BG with 128 colours
 		//
@@ -3030,23 +3035,34 @@ void S9xPrepareMode7CheckAndUpdateCharTiles()
 }
 
 
+// BG1 on its own uses the normal 256 colour plane
+inline bool S9xMode7NeedsExtBG()
+{
+	return (Memory.FillRAM [0x2133] & 0x40) && ((GFX.r212c | GFX.r212d) & 3) != 1;
+}
+
 //---------------------------------------------------------------------------
-// Prepare the Mode 7 texture. This will be done only once in a single
-// frame.
+// Prepare the Mode 7 texture. This will be done only once in a single frame,
+// or again if BG2 is switched on mid-frame.
 //---------------------------------------------------------------------------
 void S9xPrepareMode7()
 {
-	// Bug fix: Force mode 7 tiles to update.
+	// BG2 never uses direct colour. With both BGs on, BG1 only shows where the priority bit is clear.
+	uint8 extbg = S9xMode7NeedsExtBG();
+	uint8 directColour = (GFX.r2130 & 1) && (!extbg || (GFX.r212c | GFX.r212d) & 1);
+
+	// Re-cache all tiles when the colour source changes
 	//
-	if ((Memory.FillRAM [0x2133] & 0x40) != IPPU.Mode7EXTBGFlag)
+	if (extbg != IPPU.Mode7EXTBGFlag || directColour != IPPU.Mode7DirectColourFlag)
 	{
-		IPPU.Mode7EXTBGFlag = (Memory.FillRAM [0x2133] & 0x40);
+		IPPU.Mode7EXTBGFlag = extbg;
+		IPPU.Mode7DirectColourFlag = directColour;
 		IPPU.Mode7PaletteDirtyFlag = 0xffffffff;
 	}
 
 	// Prepare the palette
 	//
-    if (GFX.r2130 & 1) 
+    if (directColour) 
     { 
 		if (IPPU.DirectColourMapsNeedRebuild)
 		{ 
@@ -3065,6 +3081,10 @@ void S9xPrepareMode7()
 	//
 	if (IPPU.Mode7PaletteDirtyFlag)
 	{
+		// EXTBG pixels 0x80-0xff use colours 0-127, but the char masks record them as groups 16-31
+		if (IPPU.Mode7EXTBGFlag)
+			IPPU.Mode7PaletteDirtyFlag |= IPPU.Mode7PaletteDirtyFlag << 16;
+
 		S9xPrepareMode7CheckAndMarkPaletteChangedTiles();
 		IPPU.Mode7PaletteDirtyFlag = 0;
 	}
@@ -3109,14 +3129,8 @@ void S9xPrepareMode7()
 //---------------------------------------------------------------------------
 // Draws the Mode 7 background.
 //---------------------------------------------------------------------------
-void S9xDrawBackgroundMode7Hardware(int bg, bool8 sub, int depth, int alphaTestActive)
+void S9xDrawBackgroundMode7Hardware(int bg, bool8 sub, int depth, bool highPriority)
 {
-	SGPU_ALPHA_TEST alphaTest;
-	if (alphaTestActive == 0)
-		alphaTest = ALPHA_TEST_NE_ZERO;
-	else
-		alphaTest = GFX.r2131 & 0x40 ? ALPHA_TEST_GTE_0_5 : ALPHA_TEST_GTE_1_0;
-	
 	int hiShift = GPU3DSExt.render2x.enabled ? 1 : 0;
 
 	for (int Y = (int)LayerRender.startY[bg]; Y <= (int)GFX.EndY; Y++)
@@ -3171,13 +3185,13 @@ void S9xDrawBackgroundMode7Hardware(int bg, bool8 sub, int depth, int alphaTestA
 	layerVerticesCount[bg] = GPU3DS.vertices[VBO_SCENE_MODE7_LINE].count;
 
 	if (layerVerticesCount[bg] > 0)
-		S9xCommitMode7LayerSection(false, bg, sub, SNES_MODE7_FULL, alphaTest);
+		S9xCommitMode7LayerSection(false, bg, sub, SNES_MODE7_FULL, highPriority);
 }
 
 //---------------------------------------------------------------------------
 // Draws the Mode 7 background (with repeat tile0)
 //---------------------------------------------------------------------------
-void S9xDrawBackgroundMode7HardwareRepeatTile0(int bg, bool8 sub, int depth)
+void S9xDrawBackgroundMode7HardwareRepeatTile0(int bg, bool8 sub, int depth, bool highPriority)
 {
 	bool verticesUpdated = false;
 	int hiShift = GPU3DSExt.render2x.enabled ? 1 : 0;
@@ -3237,7 +3251,7 @@ void S9xDrawBackgroundMode7HardwareRepeatTile0(int bg, bool8 sub, int depth)
 	}
 
 	if (verticesUpdated)
-		S9xCommitMode7LayerSection(false, bg, sub, SNES_MODE7_TILE_0, ALPHA_TEST_NE_ZERO);
+		S9xCommitMode7LayerSection(false, bg, sub, SNES_MODE7_TILE_0, highPriority);
 }
 
 
@@ -3370,13 +3384,13 @@ void S9xRenderScreenHardware (bool8 sub)
             break;
 
         case 7:
-			#define DRAW_M7BG(bg, d, alphaTestActive, tile0) \
+			#define DRAW_M7BG(bg, d, highPriority, tile0) \
 				if (bgEnabled[bg] && LayerRender.shouldRenderThisSegment[bg]) \
 				{ \
 					int depth = bgAlpha[bg] + d*256; \
 					if (tile0) \
-						S9xDrawBackgroundMode7HardwareRepeatTile0(bg, sub, depth); \
-					S9xDrawBackgroundMode7Hardware(bg, sub, depth, alphaTestActive); \
+						S9xDrawBackgroundMode7HardwareRepeatTile0(bg, sub, depth, highPriority); \
+					S9xDrawBackgroundMode7Hardware(bg, sub, depth, highPriority); \
 				} \
 
 			bool isTile0 = PPU.Mode7Repeat == 3;
@@ -3939,7 +3953,7 @@ void S9xUpdateScreenHardware ()
 	renderState.alphaBlending = ALPHA_BLENDING_DISABLED;
 	renderState.textureOffset = SGPU_STATE_DISABLED;
 	
-	if (PPU.BGMode == 7 && !IPPU.Mode7Prepared)
+	if (PPU.BGMode == 7 && (!IPPU.Mode7Prepared || (!IPPU.Mode7EXTBGFlag && S9xMode7NeedsExtBG())))
 	{
 		S9xPrepareMode7();
 		IPPU.Mode7Prepared = 1;

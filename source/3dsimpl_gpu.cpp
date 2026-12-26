@@ -160,6 +160,7 @@ u64 gpu3dsGetLayerPackedMask(LAYER_ID id, bool firstSection) {
     if (id == LAYER_BG0 || id == LAYER_BG1)
     {
         return PACKED_MASK_TEX_BIND
+            | PACKED_MASK_TEX_ENV // Mode 7 EXTBG priority pass
             | PACKED_MASK_STENCIL
             | PACKED_MASK_ALPHA_TEST
             | PACKED_MASK_TEX_OFFSET;

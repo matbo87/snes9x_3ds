@@ -2650,6 +2650,7 @@ void S9xResetPPU ()
 	IPPU.Mode7CharDirtyFlagCount = 1;
 	IPPU.Mode7Prepared = 0;
 	IPPU.Mode7EXTBGFlag = -1;
+	IPPU.Mode7DirectColourFlag = -1;
 	IPPU.HDMAPalette4BGMask[0] = 0;
 	IPPU.HDMAPalette4BGMask[1] = 0;
 	IPPU.HDMAPalette4BGMask[2] = 0;
@@ -2876,6 +2877,7 @@ void S9xSoftResetPPU ()
 	IPPU.Mode7CharDirtyFlagCount = 1;
 	IPPU.Mode7Prepared = 0;
 	IPPU.Mode7EXTBGFlag = -1;
+	IPPU.Mode7DirectColourFlag = -1;
 	IPPU.HDMAPalette4BGMask[0] = 0;
 	IPPU.HDMAPalette4BGMask[1] = 0;
 	IPPU.HDMAPalette4BGMask[2] = 0;

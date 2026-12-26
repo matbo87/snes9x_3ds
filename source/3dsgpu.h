@@ -124,6 +124,7 @@ typedef enum
     TEX_ENV_REPLACE_TEXTURE0,
     TEX_ENV_REPLACE_TEXTURE0_COLOR_ALPHA,
     TEX_ENV_REPLACE_TEXTURE0_VERTEX_ALPHA,
+    TEX_ENV_MODE7_HIGH_PRIORITY,
     TEX_ENV_BLEND_COLOR_TEXTURE0,
     TEX_ENV_MODULATE_COLOR,
     TEX_ENV_SCREEN_COLOR,
@@ -134,7 +135,6 @@ typedef enum
 {
     ALPHA_TEST_DISABLED,
     ALPHA_TEST_NE_ZERO,
-    ALPHA_TEST_GTE_0_5,
     ALPHA_TEST_GTE_1_0,
     ALPHA_TEST_LT_1_0,
     ALPHA_TEST_UNSET,
@@ -322,8 +322,8 @@ void gpu3dsSetRenderTargetToTexture(SGPU_TARGET_ID textureId);
 void gpu3dsPrepareListForNextFrame(SVertexList *list, bool swap = false);
 
 void gpu3dsEnableAlphaTestNotEqualsZero();
-void gpu3dsEnableAlphaTestGreaterThanEquals(uint8 alpha);
-void gpu3dsEnableAlphaTestLessThan(uint8 alpha);
+void gpu3dsEnableAlphaTestGreaterThanEqualsOne();
+void gpu3dsEnableAlphaTestLessThanOne();
 void gpu3dsDisableAlphaTest();
 
 void gpu3dsEnableDepthTest();
@@ -336,6 +336,7 @@ void gpu3dsSetTextureEnvironmentReplaceColor();
 void gpu3dsSetTextureEnvironmentReplaceTexture0();
 void gpu3dsSetTextureEnvironmentReplaceTexture0WithColorAlpha();
 void gpu3dsSetTextureEnvironmentReplaceTexture0WithVertexAlpha();
+void gpu3dsSetTextureEnvironmentMode7HighPriority();
 void gpu3dsSetTextureEnvironmentBlendColorOnTexture();
 void gpu3dsSetTextureEnvironmentModulateColor();
 void gpu3dsSetTextureEnvironmentScreenColor();
@@ -409,6 +410,9 @@ static inline void gpu3dsApplyRenderState(SGPURenderState *state)
                 break;
             case TEX_ENV_REPLACE_TEXTURE0_VERTEX_ALPHA:
                 gpu3dsSetTextureEnvironmentReplaceTexture0WithVertexAlpha();
+                break;
+            case TEX_ENV_MODE7_HIGH_PRIORITY:
+                gpu3dsSetTextureEnvironmentMode7HighPriority();
                 break;
             case TEX_ENV_MODULATE_COLOR:
                 gpu3dsSetTextureEnvironmentModulateColor();

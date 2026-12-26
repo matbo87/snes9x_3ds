@@ -337,6 +337,35 @@ void gpu3dsSetTextureEnvironmentReplaceTexture0WithColorAlpha()
 	gpu3dsClearTextureEnvFrom(1);
 }
 
+// EXTBG BG2 high priority: texel alpha 0xFF (high) / 0xEE (low) becomes a 1/0 mask,
+// scaled by the vertex alpha. Needs ALPHA_TEST_NE_ZERO.
+void gpu3dsSetTextureEnvironmentMode7HighPriority()
+{
+    C3D_TexEnv* env = C3D_GetTexEnv(0);
+    C3D_TexEnvInit(env);
+    C3D_TexEnvSrc(env, C3D_RGB, GPU_TEXTURE0);
+    C3D_TexEnvFunc(env, C3D_RGB, GPU_REPLACE);
+    C3D_TexEnvSrc(env, C3D_Alpha, GPU_TEXTURE0, GPU_CONSTANT);
+    C3D_TexEnvFunc(env, C3D_Alpha, GPU_SUBTRACT);
+    C3D_TexEnvColor(env, 0xEE000000);
+    C3D_TexEnvScale(env, C3D_Alpha, GPU_TEVSCALE_4);
+
+    env = C3D_GetTexEnv(1);
+    C3D_TexEnvInit(env);
+    C3D_TexEnvSrc(env, C3D_Both, GPU_PREVIOUS);
+    C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
+    C3D_TexEnvScale(env, C3D_Alpha, GPU_TEVSCALE_4);
+
+    env = C3D_GetTexEnv(2);
+    C3D_TexEnvInit(env);
+    C3D_TexEnvSrc(env, C3D_RGB, GPU_PREVIOUS);
+    C3D_TexEnvFunc(env, C3D_RGB, GPU_REPLACE);
+    C3D_TexEnvSrc(env, C3D_Alpha, GPU_PREVIOUS, GPU_PRIMARY_COLOR);
+    C3D_TexEnvFunc(env, C3D_Alpha, GPU_MODULATE);
+
+	gpu3dsClearTextureEnvFrom(3);
+}
+
 void gpu3dsSetTextureEnvironmentReplaceTexture0WithVertexAlpha()
 {
     C3D_TexEnv* env = C3D_GetTexEnv(0);
@@ -463,10 +492,10 @@ void gpu3dsSetFragmentOperations(SGPURenderState *state, u64 diff) {
                 gpu3dsEnableAlphaTestNotEqualsZero();
                 break;
             case ALPHA_TEST_LT_1_0:
-                gpu3dsEnableAlphaTestLessThan(0xf0);
+                gpu3dsEnableAlphaTestLessThanOne();
                 break;
             default:
-                gpu3dsEnableAlphaTestGreaterThanEquals(state->alphaTest == ALPHA_TEST_GTE_0_5 ? 0x7f : 0xf0);
+                gpu3dsEnableAlphaTestGreaterThanEqualsOne();
                 break;
         }
     }
@@ -760,14 +789,14 @@ void gpu3dsEnableAlphaTestNotEqualsZero()
     C3D_AlphaTest(true, GPU_NOTEQUAL, 0x00);
 }
 
-void gpu3dsEnableAlphaTestGreaterThanEquals(uint8 alpha)
+void gpu3dsEnableAlphaTestGreaterThanEqualsOne()
 {
-    C3D_AlphaTest(true, GPU_GEQUAL, alpha);
+    C3D_AlphaTest(true, GPU_GEQUAL, 0xf0);
 }
 
-void gpu3dsEnableAlphaTestLessThan(uint8 alpha)
+void gpu3dsEnableAlphaTestLessThanOne()
 {
-    C3D_AlphaTest(true, GPU_LESS, alpha);
+    C3D_AlphaTest(true, GPU_LESS, 0xf0);
 }
 
 void gpu3dsDisableAlphaTest()
