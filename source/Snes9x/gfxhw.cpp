@@ -2644,9 +2644,28 @@ typedef struct
 	int		Height;
 	int		Y;
 	int		StartLine;
+	bool	Clipped;	// loses tiles to a per-line limit
 } SOBJList;
 
 SOBJList OBJList[128];
+
+// PPU limit. Tiles are fetched from the last sprite backwards, so the first sprites lose theirs.
+#define OBJ_TILES_PER_LINE	34
+
+// Per line: sprite cut by the tile limit (-1 = none) and the tiles it keeps.
+// Positions count from FirstSprite; lower ones get no tiles.
+static int8 OBJCutPos[SNES_HEIGHT_EXTENDED];
+static int8 OBJCutTiles[SNES_HEIGHT_EXTENDED];
+
+// Per line: last sprite within the 32-sprite limit.
+static int8 OBJLastPos[SNES_HEIGHT_EXTENDED];
+
+static inline int S9xGetOBJTilesOnLine (int pos, int Y, int widthInTiles)
+{
+	if (pos > OBJLastPos[Y]) return 0;
+	if (pos > OBJCutPos[Y]) return widthInTiles;
+	return pos == OBJCutPos[Y] ? OBJCutTiles[Y] : 0;
+}
 
 
 //-------------------------------------------------------------------
@@ -2702,6 +2721,9 @@ void S9xDrawOBJSHardware (bool8 sub, int depth = 0, int priority = 0)
 			OBJList[i++].Height = 0;
 			OBJList[i++].Height = 0;
 		}
+
+		int FirstSprite = PPU.PriorityDrawFromSprite;
+
 		for(uint32 Y=LayerRender.startY[LAYER_OBJ]; Y<=GFX.EndY; Y++)
 		{
 			for (int I = GFX.OBJLines[Y].OBJCount - 1; I >= 0; I --)
@@ -2713,12 +2735,43 @@ void S9xDrawOBJSHardware (bool8 sub, int depth = 0, int priority = 0)
 				{
 					OBJList[S].Y = Y;
 					OBJList[S].StartLine = GFX.OBJLines[Y].OBJ[I].Line;
+					OBJList[S].Clipped = false;
 				}
-				OBJList[S].Height ++;
+
+				// The 32-sprite limit can skip some of a sprite's lines.
+				int height = Y - OBJList[S].Y;
+				if (OBJList[S].Height != height)
+					OBJList[S].Clipped = true;
+				OBJList[S].Height = height + 1;
+			}
+
+			int objCount = GFX.OBJLines[Y].OBJCount;
+			OBJLastPos[Y] = objCount < 32 ? 127 : (GFX.OBJLines[Y].OBJ[objCount - 1].Sprite - FirstSprite) & 0x7F;
+			OBJCutPos[Y] = -1;
+			if (GFX.OBJLines[Y].Tiles >= 0) continue;
+
+			int tilesLeft = OBJ_TILES_PER_LINE;
+			for (int I = GFX.OBJLines[Y].OBJCount - 1; I >= 0; I --)
+			{
+				int S = GFX.OBJLines[Y].OBJ[I].Sprite;
+				if (S < 0) continue;
+
+				int visibleTiles = GFX.OBJVisibleTiles[S];
+				if (tilesLeft < visibleTiles)
+				{
+					if (OBJCutPos[Y] < 0)
+					{
+						OBJCutPos[Y] = (S - FirstSprite) & 0x7F;
+						OBJCutTiles[Y] = tilesLeft;
+						tilesLeft = 0;
+					}
+					OBJList[S].Clipped = true;
+				}
+				else
+					tilesLeft -= visibleTiles;
 			}
 		}
 
-		int FirstSprite = PPU.PriorityDrawFromSprite;
 		int StartDrawingSprite = (FirstSprite - 1) & 0x7F;
 		int S = StartDrawingSprite;
 		do {
@@ -2732,6 +2785,7 @@ void S9xDrawOBJSHardware (bool8 sub, int depth = 0, int priority = 0)
 				bool isVFlipped = PPU.OBJ[S].VFlip;
 				bool isHFlipped = PPU.OBJ[S].HFlip;
 				int objWidth = GFX.OBJWidths[S];
+				int objPos = (S - FirstSprite) & 0x7F;
 
 				while (Height > 0)
 				{
@@ -2750,6 +2804,17 @@ void S9xDrawOBJSHardware (bool8 sub, int depth = 0, int priority = 0)
 					if (TileHeight > Height)
 						TileHeight = Height;
 
+					int tiles = objWidth >> 3;
+					if (OBJList[S].Clipped)
+					{
+						// Split where the tile count changes.
+						tiles = S9xGetOBJTilesOnLine(objPos, Y, objWidth >> 3);
+						int lines = 1;
+						while (lines < TileHeight && S9xGetOBJTilesOnLine(objPos, Y + lines, objWidth >> 3) == tiles)
+							lines++;
+						TileHeight = lines;
+					}
+
 					if (isHFlipped)
 					{
 						TileX = (TileX + (objWidth >> 3) - 1) & 0x0f;
@@ -2766,6 +2831,8 @@ void S9xDrawOBJSHardware (bool8 sub, int depth = 0, int priority = 0)
 						//
 						for (; X<=256 && X<PPU.OBJ[S].HPos+objWidth; X += 8)
 						{
+							// Offscreen tiles on the left don't count.
+							if (X > -8 && --tiles < 0) break;
 							S9xDrawOBJTileHardware2 (sub, priorityOffset, BaseTile|TileX, X, Y, TileLine, TileHeight);
 							TileX=(TileX+TileInc) & 0x0f;
 
@@ -2776,9 +2843,10 @@ void S9xDrawOBJSHardware (bool8 sub, int depth = 0, int priority = 0)
 
 					if (isVFlipped)
 					{
+						// 16x32 sprites flip as two 16x16 halves.
 						StartLine -= TileHeight;
 						if (StartLine < 0)
-							StartLine += objWidth;
+							StartLine += objWidth * 2;
 					}
 					else
 						StartLine += TileHeight;
@@ -2795,6 +2863,7 @@ void S9xDrawOBJSHardware (bool8 sub, int depth = 0, int priority = 0)
 		for(uint32 Y=LayerRender.startY[LAYER_OBJ]; Y<=GFX.EndY; Y++)
 		{
 			const auto& objLine = GFX.OBJLines[Y];
+			int tilesLeft = OBJ_TILES_PER_LINE;
 
 				for (int I = objLine.OBJCount - 1; I >= 0; I --)
 			{
@@ -2802,6 +2871,10 @@ void S9xDrawOBJSHardware (bool8 sub, int depth = 0, int priority = 0)
 
 				int S = obj.Sprite;
 				if (S < 0) continue;
+
+				if (tilesLeft <= 0) break;
+				int tiles = tilesLeft;
+				tilesLeft -= GFX.OBJVisibleTiles[S];
 
 				SOBJ ppuObj = PPU.OBJ[S];
 				int BaseTile = (((obj.Line<<1) + (ppuObj.Name&0xf0))&0xf0) | (ppuObj.Name&0x100) | (ppuObj.Palette << 10);
@@ -2820,6 +2893,8 @@ void S9xDrawOBJSHardware (bool8 sub, int depth = 0, int priority = 0)
 		
 				while (X <= 256 && X < endX)
 				{
+					if (X > -8 && --tiles < 0) break;
+
 					S9xDrawOBJTileHardware2(sub, 
 						priorityDepthOffset + ppuObj.Priority * 768, 
 						BaseTile | TileX, X, Y, TileLine, 1);
