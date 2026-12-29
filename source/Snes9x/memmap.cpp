@@ -43,15 +43,8 @@ extern struct FxInit_s SuperFX;
 #endif
 
 static int retry_count=0;
-static uint8 bytes0x2000 [0x2000];
-
-// Map helpers intentionally use address-biased pointers for bank window emulation.
-// Build with strict warnings requires expressing this without direct out-of-bounds
-// pointer arithmetic on the backing array symbol.
-static inline uint8 *MapBytes0x2000Window()
-{
-	return reinterpret_cast<uint8 *>(reinterpret_cast<uintptr_t>(bytes0x2000) - 0x6000u);
-}
+uint8 bytes0x2000 [0x2000];
+uint8 OpenBusCode [0x2000];
 
 // Memory.SRAM is 128 KB (size 7); cap larger header sizes to it.
 static uint32 SRAMMaskForSize (uint8 size)
@@ -501,6 +494,10 @@ bool8 CMemory::LoadROM (const char *filename)
     SNESGameFixes.SRAMInitialValue = 0x60;
 	
     memset (bytes0x2000, 0, sizeof(bytes0x2000));
+    // A jump leaves the target's high byte on the bus. Accele Brid and Gundam Knight Story
+    // jump into this range and need it to be RTS/RTL ($60/$6B).
+    for (int i = 0; i < 0x2000; i++)
+		OpenBusCode [i] = (0x6000 + i) >> 8;
     CPU.TriedInterleavedMode2 = FALSE;
 	
     CalculatedSize = 0;
@@ -1591,8 +1588,8 @@ void CMemory::LoROMMap ()
 		}
 		else
 		{
-			Map [c + 6] = Map [c + 0x806] = MapBytes0x2000Window();
-			Map [c + 7] = Map [c + 0x807] = MapBytes0x2000Window();
+			Map [c + 6] = Map [c + 0x806] = (uint8 *) MAP_OPEN_BUS;
+			Map [c + 7] = Map [c + 0x807] = (uint8 *) MAP_OPEN_BUS;
 		}
 		
 		for (i = c + 8; i < c + 16; i++)
@@ -1734,8 +1731,8 @@ void CMemory::SetaDSPMap ()
 		Map [c + 3] = Map [c + 0x803] = (uint8 *) MAP_PPU;
 		Map [c + 4] = Map [c + 0x804] = (uint8 *) MAP_CPU;
 		Map [c + 5] = Map [c + 0x805] = (uint8 *) MAP_CPU;
-		Map [c + 6] = Map [c + 0x806] = MapBytes0x2000Window();
-		Map [c + 7] = Map [c + 0x807] = MapBytes0x2000Window();
+		Map [c + 6] = Map [c + 0x806] = MapWindow0x6000(bytes0x2000);
+		Map [c + 7] = Map [c + 0x807] = MapWindow0x6000(bytes0x2000);
 		
 		for (i = c + 8; i < c + 16; i++)
 		{
@@ -2474,8 +2471,8 @@ void CMemory::JumboLoROMMap (bool8 Interleaved)
 		}
 		else
 		{
-			Map [c + 6] = Map [c + 0x806] = MapBytes0x2000Window();
-			Map [c + 7] = Map [c + 0x807] = MapBytes0x2000Window();
+			Map [c + 6] = Map [c + 0x806] = MapWindow0x6000(bytes0x2000);
+			Map [c + 7] = Map [c + 0x807] = MapWindow0x6000(bytes0x2000);
 		}
 		
 		for (i = c + 8; i < c + 16; i++)
@@ -3283,22 +3280,6 @@ void CMemory::ApplyROMFixes ()
 		WriteProtectROM();
 	}
 
-    if (strcmp (ROMName, "GOGO ACKMAN3") == 0 || 
-		strcmp (ROMName, "HOME ALONE") == 0)
-    {
-		// Banks 00->3f and 80->bf
-		for (int c = 0; c < 0x400; c += 16)
-		{
-			Map [c + 6] = Map [c + 0x806] = SRAM;
-			Map [c + 7] = Map [c + 0x807] = SRAM;
-			BlockIsROM [c + 6] = BlockIsROM [c + 0x806] = FALSE;
-			BlockIsROM [c + 7] = BlockIsROM [c + 0x807] = FALSE;
-			BlockIsRAM [c + 6] = BlockIsRAM [c + 0x806] = TRUE;
-			BlockIsRAM [c + 7] = BlockIsRAM [c + 0x807] = TRUE;
-		}
-		WriteProtectROM ();
-    }
-
 	if (strcmp (ROMName, "RADICAL DREAMERS") == 0 ||
 		strcmp (ROMName, "TREASURE CONFLIX") == 0)
     {
@@ -3719,9 +3700,6 @@ void CMemory::ApplyROMFixes ()
     // Additional game fixes by sanmaiwashi ...
     if (strcmp (ROMName, "SFX \xC5\xB2\xC4\xB6\xDE\xDD\xC0\xDE\xD1\xD3\xC9\xB6\xDE\xC0\xD8 1") == 0) // Gundam Knight Story
     {
-		bytes0x2000 [0xb18] = 0x4c;
-		bytes0x2000 [0xb19] = 0x4b;
-		bytes0x2000 [0xb1a] = 0xea;
 		SNESGameFixes.SRAMInitialValue = 0x6b;
     }
 	
@@ -3762,16 +3740,6 @@ void CMemory::ApplyROMFixes ()
 	if (ROM [adr] == ov) \
     ROM [adr] = nv
 	
-    // Love Quest
-    if (strcmp (ROMName, "LOVE QUEST") == 0)
-    {
-		RomPatch (0x1385ec, 0xd0, 0xea);
-		RomPatch (0x1385ed, 0xb2, 0xea);
-    }
-	//BNE D0 into nops
-	
-	//seems like the next instruction is a BRA
-	//otherwise, this one's too complex for MKendora
     // Nangoku Syonen Papuwa Kun
     if (strcmp (ROMName, "NANGOKUSYONEN PAPUWA") == 0)
 		RomPatch (0x1f0d1, 0xa0, 0x6b);

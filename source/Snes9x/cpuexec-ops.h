@@ -154,6 +154,11 @@ void CpuSetPCBaseOthers(uint8 *GetAddress, uint32 Address)
             CPU_PC = CPU.PCBase + (Address & 0xffff);
             return;
             
+        case CMemory::MAP_OPEN_BUS:
+            CPU.PCBase = MapWindow0x6000 (OpenBusCode);
+            CPU_PC = CPU.PCBase + (Address & 0xffff);
+            return;
+            
 		case CMemory::MAP_BSX:
 			CPU.PCBase = Memory.ROM;
             CPU_PC = CPU.PCBase + (Address & 0xffff);

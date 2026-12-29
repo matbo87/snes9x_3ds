@@ -202,6 +202,8 @@ INLINE uint8 *GetBasePointer (uint32 Address)
 		return (Memory.SRAM - 0x6000);
     case CMemory::MAP_C4:
 		return (Memory.C4RAM - 0x6000);
+    case CMemory::MAP_OPEN_BUS:
+		return MapWindow0x6000 (bytes0x2000);
 	case CMemory::MAP_OBC_RAM:
 		return GetBasePointerOBC1(Address);
 	case CMemory::MAP_SETA_DSP:
@@ -257,6 +259,8 @@ INLINE uint8 *S9xGetMemPointer (uint32 Address)
 		return (Memory.SRAM - 0x6000 + (Address & 0xffff));
     case CMemory::MAP_C4:
 		return (Memory.C4RAM - 0x6000 + (Address & 0xffff));
+    case CMemory::MAP_OPEN_BUS:
+		return (bytes0x2000 + (Address & 0x1fff));
 	case CMemory::MAP_OBC_RAM:
 		return GetMemPointerOBC1(Address);
 	case CMemory::MAP_SETA_DSP:
@@ -329,6 +333,11 @@ INLINE void S9xSetPCBase (uint32 Address)
 		
     case CMemory::MAP_C4:
 		CPU.PCBase = Memory.C4RAM - 0x6000;
+		CPU.PC = CPU.PCBase + (Address & 0xffff);
+		return;
+		
+    case CMemory::MAP_OPEN_BUS:
+		CPU.PCBase = MapWindow0x6000 (OpenBusCode);
 		CPU.PC = CPU.PCBase + (Address & 0xffff);
 		return;
 		

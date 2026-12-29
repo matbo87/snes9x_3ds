@@ -114,7 +114,8 @@ public:
 	MAP_PPU, MAP_CPU, MAP_DSP, MAP_LOROM_SRAM, MAP_HIROM_SRAM,
 	MAP_NONE, MAP_DEBUG, MAP_C4, MAP_BWRAM, MAP_BWRAM_BITMAP,
 	MAP_BWRAM_BITMAP2, MAP_SA1RAM, MAP_SPC7110_ROM, MAP_SPC7110_DRAM,
-	MAP_RONLY_SRAM, MAP_OBC_RAM, MAP_SETA_DSP, MAP_SETA_RISC, MAP_BSX, MAP_LAST
+	MAP_RONLY_SRAM, MAP_OBC_RAM, MAP_SETA_DSP, MAP_SETA_RISC, MAP_BSX,
+	MAP_OPEN_BUS, MAP_LAST
     };
     enum { MAX_ROM_SIZE = 0x800000 };
     
@@ -167,6 +168,17 @@ extern CMemory Memory;
 extern uint8 *SRAM;
 extern uint8 *ROM;
 extern uint8 *RegRAM;
+// Backing for MAP_OPEN_BUS ($6000-$7FFF): zeros for DMA sources, high address bytes for code.
+extern uint8 bytes0x2000 [0x2000];
+extern uint8 OpenBusCode [0x2000];
+
+// Map helpers intentionally use address-biased pointers for bank window emulation.
+// Build with strict warnings requires expressing this without direct out-of-bounds
+// pointer arithmetic on the backing array symbol.
+static inline uint8 *MapWindow0x6000 (uint8 *page)
+{
+	return reinterpret_cast<uint8 *>(reinterpret_cast<uintptr_t>(page) - 0x6000u);
+}
 void S9xDeinterleaveMode2 ();
 
 END_EXTERN_C
