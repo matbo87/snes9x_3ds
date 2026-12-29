@@ -951,13 +951,23 @@ inline void __attribute__((always_inline)) S9xDrawHiresBGFullTileHardwareInline 
 
 
 
+#define MOSAIC_GATE(bg) \
+    (PPU.Mosaic > 1 && PPU.BGMosaic[bg])
+
+void S9xDrawBackgroundMosaicHardware(
+    int tileSize, int tileShift, int bitShift,
+    int paletteShift, int paletteMask, int startPalette,
+    bool directColourMode, bool hires, bool interlace,
+    uint32 BGMode, uint32 bg, bool sub, int depth0, int depth1);
+
+
 //-------------------------------------------------------------------
 // Draw offset-per-tile background.
 //-------------------------------------------------------------------
 
 inline void __attribute__((always_inline)) S9xDrawOffsetBackgroundHardwarePriority0Inline (
     int tileSize, int tileShift, int bitShift, int paletteShift, int paletteMask, int startPalette, bool directColourMode,
-	uint32 BGMode, uint32 bg, bool sub, int depth0, int depth1)
+	uint32 BGMode, uint32 bg, bool sub, int depth0, int depth1, bool hires = false)
 {
     const bool variantPossible = S9xVariantPossibleForBg(directColourMode, paletteShift, paletteMask, startPalette);
     uint32 Tile;
@@ -982,6 +992,13 @@ inline void __attribute__((always_inline)) S9xDrawOffsetBackgroundHardwarePriori
 
 		return;
 	}
+
+    if (MOSAIC_GATE(bg)) {
+        S9xDrawBackgroundMosaicHardware(
+            tileSize, tileShift, bitShift, paletteShift, paletteMask, startPalette, directColourMode, hires, IPPU.Interlace,
+            BGMode, bg, sub, depth0, depth1);
+        return;
+    }
 
     GFX.PixSize = 1;
 
@@ -1053,7 +1070,8 @@ inline void __attribute__((always_inline)) S9xDrawOffsetBackgroundHardwarePriori
 	
     if (tileSize == 16)
     {
-		OffsetMask = 0x3ff;
+		// Hi-res tilemap entries are always 8 lo-res pixels wide, BGSize only affects the height.
+		OffsetMask = hires ? 0x1ff : 0x3ff;
 		OffsetShift = 4;
     }
     else
@@ -1170,7 +1188,8 @@ inline void __attribute__((always_inline)) S9xDrawOffsetBackgroundHardwarePriori
 						// All subsequent offset tile data is shifted left by one,
 						// hence the - 1 below.
 
-						Quot2 = ((HOff + Left - 1) & OffsetMask) >> 3;
+						// BG3's fine scroll doesn't affect which column is looked up.
+						Quot2 = (((HOff & ~7) + Left - 1) & OffsetMask) >> 3;
 						
 						if (Quot2 > 31)
 							s0 = s2 + (Quot2 & 0x1f);
@@ -1220,14 +1239,20 @@ inline void __attribute__((always_inline)) S9xDrawOffsetBackgroundHardwarePriori
 							//end MK
 						}
 					}
-					VirtAlign = ((Y + VOffset) & 7) << 3;
+					// Hi-res interlace: every screen line covers two tile rows.
+					// Always show the even one, otherwise one-row scrolls flicker.
+					uint32 srcY = (hires && IPPU.Interlace) ? (Y << 1) + 2 - (VOffset & 1) : Y;
+
+					VirtAlign = ((srcY + VOffset) & 7) << 3;
 					Lines = 8 - (VirtAlign >> 3);
+					if (hires && IPPU.Interlace)
+						Lines = (Lines + 1) >> 1;
 					//printf ("    L=%d\n", Lines);
 					if (Y + Lines >= OY + TotalLines)
 						Lines = OY + TotalLines - Y;
-					ScreenLine = (VOffset + Y) >> OffsetShift;
+					ScreenLine = (VOffset + srcY) >> OffsetShift;
 					
-					if (((VOffset + Y) & 15) > 7)
+					if (((VOffset + srcY) & 15) > 7)
 					{
 						t1 = 16;
 						t2 = 0;
@@ -1250,7 +1275,7 @@ inline void __attribute__((always_inline)) S9xDrawOffsetBackgroundHardwarePriori
 					
 					Quot = HPos >> 3;
 					
-					if (tileSize == 8)
+					if (tileSize == 8 || hires)
 					{
 						if (Quot > 31)
 							t = b2 + (Quot & 0x1f);
@@ -1269,14 +1294,33 @@ inline void __attribute__((always_inline)) S9xDrawOffsetBackgroundHardwarePriori
 					
 					int sX = Left - Offset;
 
-					// Don't display anything beyond the right edge.
-					if (sX >= 256)
+					// Don't display anything beyond the right edge
+					// (the hi-res prefilter's 1px main shift needs one more column).
+					if (sX >= (hires ? 257 : 256))
 						break;
 
 					Tile = READ_2BYTES(t);
 
 					int tpriority = (Tile & 0x2000) >> 13;
-					
+
+					if (hires)
+					{
+						int flip = (Tile & H_FLIP) ? 1 : 0;
+						if (tileSize == 16)
+							Tile += (Tile & V_FLIP) ? t2 : t1;
+
+						for (int half = 0; half < 2; half++)
+							S9xDrawHiresBGFullTileHardwareInline(
+								tileSize, tileShift, paletteShift, paletteMask, startPalette, directColourMode,
+								variantPossible,
+								tpriority, depth0, depth1,
+								Tile + (half ^ flip), (sX + half * 4) * 2, Y,
+								VirtAlign, Lines, false);
+
+						Y += Lines;
+						continue;
+					}
+
 					int32 modifiedTile;
 
 					if (tileSize == 8) {
@@ -1410,6 +1454,20 @@ void S9xDrawOffsetBackgroundHardwarePriority0Inline_16Color
     }
 }
 
+// Mode 6
+void S9xDrawHiresOffsetBackgroundHardwarePriority0Inline_16Color
+    (uint32 BGMode, uint32 bg, bool sub, int depth0, int depth1)
+{
+    if (BGSizes [PPU.BG[bg].BGSize] == 8)
+        S9xDrawOffsetBackgroundHardwarePriority0Inline(
+            8, 5, 4, 4, 7, 0, FALSE,
+            BGMode, bg, sub, depth0, depth1, true);
+    else
+        S9xDrawOffsetBackgroundHardwarePriority0Inline(
+            16, 5, 4, 4, 7, 0, FALSE,
+            BGMode, bg, sub, depth0, depth1, true);
+}
+
 
 //-------------------------------------------------------------------
 // 256-color offset-per tile BGs, priority 0
@@ -1493,20 +1551,6 @@ void S9xDrawOffsetBackgroundHardwarePriority0Inline_256Color
                 BGMode, bg, sub, depth0, depth1);
     }
 }
-
-// Exclude offset-per-tile modes because hardware offset-mosaic is not implemented yet
-#define MOSAIC_GATE(bg) \
-    (PPU.Mosaic > 1 && PPU.BGMosaic[bg] \
-     && PPU.BGMode != 2 && PPU.BGMode != 4 && PPU.BGMode != 6)
-
-#define MOSAIC_GATE_HIRES(bg) \
-    (PPU.Mosaic > 1 && PPU.BGMosaic[bg])
-	 
-void S9xDrawBackgroundMosaicHardware(
-    int tileSize, int tileShift, int bitShift,
-    int paletteShift, int paletteMask, int startPalette,
-    bool directColourMode, bool hires, bool interlace,
-    uint32 BGMode, uint32 bg, bool sub, int depth0, int depth1);
 
 
 //-------------------------------------------------------------------
@@ -1990,9 +2034,42 @@ void S9xDrawBackgroundHardwarePriority0Inline_256Color
 }
 
 
-// Called via MOSAIC_GATE / MOSAIC_GATE_HIRES.
-// Active for Modes 0/1/3 (regular) and Mode 5 (hires).
-// Offset-per-tile modes (2/4/6) and Mode 7 ignored for now.
+// Offset-per-tile lookup (modes 2/4/6) for one tile column.
+// Column 0 can't have offsets, column n uses BG3 entry n - 1.
+//-------------------------------------------------------------------
+static void S9xGetTileOffsets(uint32 BGMode, uint32 bg, int Y, int column, uint32 &VOffset, uint32 &HOffset)
+{
+    int col = (LineData [Y].BG[2].HOffset >> 3) + column - 1;
+    int row = (LineData [Y].BG[2].VOffset - 1) >> 3;
+    int size = PPU.BG[2].SCSize;
+
+    auto entry = [&](int r) -> uint32 {
+        uint32 addr = PPU.BG[2].SCBase + ((r & 0x1f) << 5) + (col & 0x1f);
+        if ((col & 0x20) && (size & 1)) addr += 0x400;
+        if ((r & 0x20) && (size & 2)) addr += (size & 1) ? 0x800 : 0x400;
+        return READ_2BYTES(&Memory.VRAM[(addr & 0x7fff) << 1]);
+    };
+
+    uint32 enableMask = 0x2000 << bg;
+    uint32 HCell = entry(row);
+    uint32 VCell = 0;
+
+    // Mode 4 has a single entry per column, bit 15 selects the direction.
+    if (BGMode != 4)
+        VCell = entry(row + 1);
+    else if (HCell & 0x8000) {
+        VCell = HCell;
+        HCell = 0;
+    }
+
+    if (VCell & enableMask)
+        VOffset = VCell + 1;
+    if (HCell & enableMask)
+        HOffset = (HCell & ~7) | (HOffset & 7);
+}
+
+
+// Called via MOSAIC_GATE, for all modes except Mode 7.
 //
 // One quad per S×S block with a single-texel UV span.
 // GPU texture sampler replicates the source pixel across the block.
@@ -2026,6 +2103,7 @@ void S9xDrawBackgroundMosaicHardware(
     if (((uint8 *)SC3 - Memory.VRAM) >= 0x10000) SC3 -= 0x08000;
 
     bool hiresInterlace = interlace && hires;
+    bool offsetPerTile = BGMode == 2 || BGMode == 4 || BGMode == 6;
 
 	int OffsetMask  = (hires || tileSize == 16) ? 0x3ff : 0x1ff;
     int OffsetShift = (tileSize == 16) ? 4 : 3;
@@ -2062,10 +2140,26 @@ void S9xDrawBackgroundMosaicHardware(
         int outBlockW = S;
         for (int X = 0; X < 256; X += outBlockW)
         {
+            uint32 tileHOffset = HOffset;
+
+            // Every column can have its own offsets, so the row changes within the line.
+            if (offsetPerTile) {
+                uint32 tileVOffset = LineData [Y].BG[bg].VOffset;
+                int column = (X + (HOffset & 7)) >> 3;
+                if (column > 0)
+                    S9xGetTileOffsets(BGMode, bg, Y, column, tileVOffset, tileHOffset);
+
+                MosaicLine = tileVOffset + (hiresInterlace ? (MosaicBaseY << 1) + 1 : MosaicBaseY);
+                ScreenLine = MosaicLine >> OffsetShift;
+                Rem16      = MosaicLine & 15;
+                b1 = ((ScreenLine & 0x20) ? SC2 : SC0) + ((ScreenLine & 0x1f) << 5);
+                b2 = ((ScreenLine & 0x20) ? SC3 : SC1) + ((ScreenLine & 0x1f) << 5);
+            }
+
             // In hires mode we render to 256-wide output while sampling from
             // 512-wide source coordinates.
             int sourceX = hires ? (X << 1) : X;
-            uint32 HPos = (HOffset + sourceX) & OffsetMask;
+            uint32 HPos = ((tileHOffset << (hires ? 1 : 0)) + sourceX) & OffsetMask;
             uint32 Quot = HPos >> 3;
 
             uint16 *t;
@@ -2207,7 +2301,7 @@ inline void __attribute__((always_inline)) S9xDrawHiresBackgroundHardwarePriorit
 		return;
 	}
 
-    if (MOSAIC_GATE_HIRES(bg)) {
+    if (MOSAIC_GATE(bg)) {
         S9xDrawBackgroundMosaicHardware(
             tileSize, tileShift, bitShift, paletteShift, paletteMask, startPalette, directColourMode, true, IPPU.Interlace,
             BGMode, bg, sub, depth0, depth1);
@@ -2285,7 +2379,10 @@ inline void __attribute__((always_inline)) S9xDrawHiresBackgroundHardwarePriorit
 		int y = IPPU.Interlace ? (Y >> 1) : Y;
 		uint32 VOffset = LineData [y].BG[bg].VOffset;
 		uint32 HOffset = LineData [y].BG[bg].HOffset;
-		int VirtAlign = (Y + VOffset) & 7;
+		// Interlace: each screen line covers source rows Y + 1 and Y + 2.
+		// Always show the even one, otherwise one-row scrolls flicker.
+		int srcY = IPPU.Interlace ? Y + 2 - (VOffset & 1) : Y;
+		int VirtAlign = (srcY + VOffset) & 7;
 
 		// Scroll-cancellation extension is gated off in interlace mode.
 		// Each logical scanline serves two screen-Y values there, 
@@ -2308,15 +2405,19 @@ inline void __attribute__((always_inline)) S9xDrawHiresBackgroundHardwarePriorit
 			stretchedTy = true;
 		}
 
+		// Keep Y on whole screen lines (two source rows each).
+		if (IPPU.Interlace)
+			Lines = (Lines + 1) & ~1;
+
 		HOffset <<= 1;
 		if (Y + Lines > endy)
 			Lines = endy + 1 - Y;
 		VirtAlign <<= 3;
 		
-		int ScreenLine = (VOffset + Y) >> VOffsetShift;
+		int ScreenLine = (VOffset + srcY) >> VOffsetShift;
 		int t1;
 		int t2;
-		if (((VOffset + Y) & 15) > 7)
+		if (((VOffset + srcY) & 15) > 7)
 		{
 			t1 = 16;
 			t2 = 0;
@@ -3396,6 +3497,10 @@ void S9xRenderScreenHardware (bool8 sub)
 		if (bgEnabled[bg] && LayerRender.shouldRenderThisSegment[bg]) \
 			S9xDrawOffsetBackgroundHardwarePriority0Inline_256Color (PPU.BGMode, bg, sub, d0 * 256 + bgAlpha[bg], d1 * 256 + bgAlpha[bg]); \
 
+	#define DRAW_16COLOR_HIRES_OFFSET_BG_INLINE(bg, p, d0, d1) \
+		if (bgEnabled[bg] && LayerRender.shouldRenderThisSegment[bg]) \
+			S9xDrawHiresOffsetBackgroundHardwarePriority0Inline_16Color (PPU.BGMode, bg, sub, d0 * 256 + bgAlpha[bg], d1 * 256 + bgAlpha[bg]); \
+
 	#define DRAW_4COLOR_HIRES_BG_INLINE(bg, p, d0, d1) \
 		if (bgEnabled[bg] && LayerRender.shouldRenderThisSegment[bg]) \
 			S9xDrawHiresBackgroundHardwarePriority0Inline_4Color (PPU.BGMode, bg, sub, d0 * 256 + bgAlpha[bg], d1 * 256 + bgAlpha[bg]); \
@@ -3411,6 +3516,11 @@ void S9xRenderScreenHardware (bool8 sub)
 	if (bgEnabled[LAYER_OBJ] && LayerRender.shouldRenderThisSegment[LAYER_OBJ]) {
 		S9xDrawOBJSHardware(sub, bgAlpha[LAYER_OBJ], 0);
 	}
+
+	// At 256px, textureOffset interleaves main/sub into a 512->256 box downsample.
+	// With the prefilter it shifts the main screen 1px left instead,
+	// so the main/sub blend averages adjacent columns before the downscale.
+	bool hiresMainShift = !sub && (!GPU3DSExt.render2x.enabled || GPU3DSExt.render2x.hiresPrefilter);
 
     switch (PPU.BGMode) {
         case 0:
@@ -3439,23 +3549,13 @@ void S9xRenderScreenHardware (bool8 sub)
 			DRAW_4COLOR_OFFSET_BG_INLINE(1, 0, 2, 8);
             break;
         case 5:
-		{
-			bool hiresMosaicActive = MOSAIC_GATE_HIRES(0) || MOSAIC_GATE_HIRES(1);
-
-			// At 256px, textureOffset interleaves main/sub into a 512->256 box downsample.
-			// With the prefilter it shifts the main screen 1px left instead, so the main/sub
-			// blend averages adjacent columns before the downscale.
-			bool mainShift = !GPU3DSExt.render2x.enabled || GPU3DSExt.render2x.hiresPrefilter;
-			renderState.textureOffset = (!sub && !hiresMosaicActive && mainShift)
-				? SGPU_STATE_ENABLED
-				: SGPU_STATE_DISABLED;
+			renderState.textureOffset = (hiresMainShift && !MOSAIC_GATE(0) && !MOSAIC_GATE(1)) ? SGPU_STATE_ENABLED : SGPU_STATE_DISABLED;
 			DRAW_16COLOR_HIRES_BG_INLINE(0, 0, 5, 11);
 			DRAW_4COLOR_HIRES_BG_INLINE(1, 0, 2, 8);
             break;
-		}
         case 6:
-			renderState.textureOffset = sub ? SGPU_STATE_DISABLED : SGPU_STATE_ENABLED;
-			DRAW_16COLOR_OFFSET_BG_INLINE(0, 0, 5, 11);
+			renderState.textureOffset = (hiresMainShift && !MOSAIC_GATE(0)) ? SGPU_STATE_ENABLED : SGPU_STATE_DISABLED;
+			DRAW_16COLOR_HIRES_OFFSET_BG_INLINE(0, 0, 5, 11);
             break;
 
         case 7:
