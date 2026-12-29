@@ -87,8 +87,8 @@ struct InternalPPU {
     uint32 Mode7CharPaletteMask[256];
     int16  Mode7CharDirtyFlagCount = 0;
     uint8  Mode7CharDirtyFlag [256];
-    uint32 Mode7PaletteDirtyFlag;
     uint8  Mode7Prepared;
+    uint8  Mode7Drawn;          // a visible Mode 7 section was drawn this frame
     uint8  Mode7EXTBGFlag;
     uint8  Mode7DirectColourFlag;
 
@@ -439,6 +439,23 @@ STATIC inline void REGISTER_2104 (uint8 byte)
     Memory.FillRAM [0x2104] = byte;
 }
 
+// The Mode 7 atlas is built after the whole frame is emulated.
+// Tilemap writes that follow the drawn section are marked here (one bit per entry)
+// and applied in the next frame.
+extern uint32 Mode7DeferredTilemap[16384 / 32];
+extern bool   Mode7HasDeferredTilemap;
+
+STATIC inline void S9xMode7TilemapChanged (int tileIdx, uint8 Byte)
+{
+    if (IPPU.Mode7Drawn)
+    {
+        Mode7DeferredTilemap[tileIdx >> 5] |= 1u << (tileIdx & 31);
+        Mode7HasDeferredTilemap = true;
+    }
+    else
+        gpu3dsSetMode7TileModified(tileIdx, Byte);
+}
+
 #define COMPARE_WRITE_VRAM(addr, data) if (Memory.VRAM[(addr)] != data) { notEqual = true; Memory.VRAM[(addr)] = data; }
 
 
@@ -454,12 +471,10 @@ STATIC inline void REGISTER_2118 (uint8 Byte)
                 (rem >> PPU.VMA.Shift) +
                 ((rem & (PPU.VMA.FullGraphicCount - 1)) << 3)) << 1) & 0xffff;
 
-        //Memory.VRAM [address] = Byte;
         COMPARE_WRITE_VRAM(address, Byte);
     }
     else
     {
-	    //Memory.VRAM[address = (PPU.VMA.Address << 1) & 0xFFFF] = Byte;
         COMPARE_WRITE_VRAM(address = (PPU.VMA.Address << 1) & 0xFFFF, Byte);
     }
 
@@ -471,25 +486,12 @@ STATIC inline void REGISTER_2118 (uint8 Byte)
 
         if (address < 32768)
         {
-            /*if (address & 1)
-            {
-                IPPU.Mode7CharDirtyFlag[address >> 7] = 2;
+            int tileIdx = address >> 1;
+            if (IPPU.Mode7CharDirtyFlag[Byte] == 2)
                 IPPU.Mode7CharDirtyFlagCount = 1;
-                //if (Byte != 0)
-                //    printf ("2118 m7 ch=%x a=%x byte=%x\n", address >> 7, address >> 1, Byte);
-            }
-            else*/
-            {
-                int tileIdx = address >> 1;
-                if (IPPU.Mode7CharDirtyFlag[Byte] == 2)
-                    IPPU.Mode7CharDirtyFlagCount = 1;
 
-                gpu3dsSetMode7TileModified(tileIdx, Byte);
-                IPPU.Mode7CharUsed[Byte] = true;
-
-                //if (Byte != 0)
-                //    printf ("2118 m7 idx=%x, byte=%x \n", tileIdx, Byte);
-            }
+            S9xMode7TilemapChanged(tileIdx, Byte);
+            IPPU.Mode7CharUsed[Byte] = true;
         }
     }
 
@@ -505,7 +507,6 @@ STATIC inline void REGISTER_2118 (uint8 Byte)
 #endif	
 	    PPU.VMA.Address += PPU.VMA.Increment;
     }
-//    Memory.FillRAM [0x2118] = Byte;
 }
 
 STATIC inline void REGISTER_2118_tile (uint8 Byte)
@@ -518,7 +519,6 @@ STATIC inline void REGISTER_2118_tile (uint8 Byte)
 		 (rem >> PPU.VMA.Shift) +
 		 ((rem & (PPU.VMA.FullGraphicCount - 1)) << 3)) << 1) & 0xffff;
     
-    //Memory.VRAM [address] = Byte;
     COMPARE_WRITE_VRAM(address, Byte);
 
     if (notEqual)
@@ -529,32 +529,17 @@ STATIC inline void REGISTER_2118_tile (uint8 Byte)
 
         if (address < 32768)
         {
-            /*if (address & 1)
-            {
-                IPPU.Mode7CharDirtyFlag[address >> 7] = 2;
+            int tileIdx = address >> 1;
+            if (IPPU.Mode7CharDirtyFlag[Byte] == 2)
                 IPPU.Mode7CharDirtyFlagCount = 1;
-                //if (Byte != 0)
-                //printf ("2118 t m7 ch=%x a=%x byte=%x\n", address >> 7, address >> 1, Byte);
-                
-            }
-            else*/
-            {
-                int tileIdx = address >> 1;
-                if (IPPU.Mode7CharDirtyFlag[Byte] == 2)
-                    IPPU.Mode7CharDirtyFlagCount = 1;
 
-                gpu3dsSetMode7TileModified(tileIdx, Byte);
-                IPPU.Mode7CharUsed[Byte] = true;
-
-                //if (Byte != 0)
-                //    printf ("2118 t m7 idx=%x, byte=%x \n", tileIdx, Byte);
-            }
+            S9xMode7TilemapChanged(tileIdx, Byte);
+            IPPU.Mode7CharUsed[Byte] = true;
         }
     }
 
     if (!PPU.VMA.High)
 	PPU.VMA.Address += PPU.VMA.Increment;
-//    Memory.FillRAM [0x2118] = Byte;
 }
 
 STATIC inline void REGISTER_2118_linear (uint8 Byte)
@@ -562,7 +547,6 @@ STATIC inline void REGISTER_2118_linear (uint8 Byte)
     uint32 address;
     bool notEqual = false;
 
-    //Memory.VRAM[address = (PPU.VMA.Address << 1) & 0xFFFF] = Byte;
     address = (PPU.VMA.Address << 1) & 0xFFFF;
     COMPARE_WRITE_VRAM(address, Byte);
 
@@ -574,31 +558,17 @@ STATIC inline void REGISTER_2118_linear (uint8 Byte)
 
         if (address < 32768)
         {
-            /*if (address & 1)
-            {
-                IPPU.Mode7CharDirtyFlag[address >> 7] = 2;
+            int tileIdx = address >> 1;
+            if (IPPU.Mode7CharDirtyFlag[Byte] == 2)
                 IPPU.Mode7CharDirtyFlagCount = 1;
-                //if (Byte != 0)
-                //printf ("2118 l m7 ch=%x a=%x byte=%x\n", address >> 7, address >> 1, Byte);
-            }
-            else*/
-            {
-                int tileIdx = address >> 1;
-                if (IPPU.Mode7CharDirtyFlag[Byte] == 2)
-                    IPPU.Mode7CharDirtyFlagCount = 1;
-                
-                gpu3dsSetMode7TileModified(tileIdx, Byte);
-                IPPU.Mode7CharUsed[Byte] = true;
 
-                //if (Byte != 0)
-                //    printf ("2118 l m7 idx=%x, byte=%x \n", tileIdx, Byte);
-            }
+            S9xMode7TilemapChanged(tileIdx, Byte);
+            IPPU.Mode7CharUsed[Byte] = true;
         }
     }
 
     if (!PPU.VMA.High)
 	    PPU.VMA.Address += PPU.VMA.Increment;
-//    Memory.FillRAM [0x2118] = Byte;
 }
 
 STATIC inline void REGISTER_2119 (uint8 Byte)
@@ -613,12 +583,10 @@ STATIC inline void REGISTER_2119 (uint8 Byte)
                 (rem >> PPU.VMA.Shift) +
                 ((rem & (PPU.VMA.FullGraphicCount - 1)) << 3)) << 1) + 1) & 0xFFFF;
         
-        //Memory.VRAM [address] = Byte;
         COMPARE_WRITE_VRAM(address, Byte);
     }
     else
     {
-	    //Memory.VRAM[address = ((PPU.VMA.Address << 1) + 1) & 0xFFFF] = Byte;
         address = ((PPU.VMA.Address << 1) + 1) & 0xFFFF;
         COMPARE_WRITE_VRAM(address, Byte);
     }
@@ -631,24 +599,8 @@ STATIC inline void REGISTER_2119 (uint8 Byte)
 
         if (address < 32768)
         {
-            //if (address & 1)
-            {
-                IPPU.Mode7CharDirtyFlag[address >> 7] = 2;
-                IPPU.Mode7CharDirtyFlagCount = 1;
-                //if (Byte != 0)
-                //printf ("2119 m7 ch=%x a=%x byte=%x\n", address >> 7, address >> 1, Byte);
-            }
-            /*else
-            {
-                int tileIdx = address >> 1;
-                if (IPPU.Mode7CharDirtyFlag[Byte] == 2)
-                    IPPU.Mode7CharDirtyFlagCount = 1;
-                
-                gpu3dsSetMode7TileModified(tileIdx, Byte);
-
-                //if (Byte != 0)
-                //    printf ("2119 m7 idx=%x, byte=%x \n", tileIdx, Byte);
-            }*/
+            IPPU.Mode7CharDirtyFlag[address >> 7] = 2;
+            IPPU.Mode7CharDirtyFlagCount = 1;
         }
     }
 
@@ -664,7 +616,6 @@ STATIC inline void REGISTER_2119 (uint8 Byte)
 #endif	
 	    PPU.VMA.Address += PPU.VMA.Increment;
     }
-//    Memory.FillRAM [0x2119] = Byte;
 }
 
 STATIC inline void REGISTER_2119_tile (uint8 Byte)
@@ -676,7 +627,6 @@ STATIC inline void REGISTER_2119_tile (uint8 Byte)
 		    (rem >> PPU.VMA.Shift) +
 		    ((rem & (PPU.VMA.FullGraphicCount - 1)) << 3)) << 1) + 1) & 0xFFFF;
     
-    //Memory.VRAM [address] = Byte;
     COMPARE_WRITE_VRAM(address, Byte);
 
     if (notEqual)
@@ -687,30 +637,13 @@ STATIC inline void REGISTER_2119_tile (uint8 Byte)
 
         if (address < 32768)
         {
-            //if (address & 1)
-            {
-                IPPU.Mode7CharDirtyFlag[address >> 7] = 2;
-                IPPU.Mode7CharDirtyFlagCount = 1;
-                //if (Byte != 0)
-                //printf ("2119 t m7 ch=%x a=%x byte=%x\n", address >> 7, address >> 1, Byte);
-            }
-            /*else
-            {
-                int tileIdx = address >> 1;
-                if (IPPU.Mode7CharDirtyFlag[Byte] == 2)
-                    IPPU.Mode7CharDirtyFlagCount = 1;
-                
-                gpu3dsSetMode7TileModified(tileIdx, Byte);
-
-                //if (Byte != 0)
-                //    printf ("2119 t m7 idx=%x, byte=%x\n", tileIdx, Byte);
-            }*/
+            IPPU.Mode7CharDirtyFlag[address >> 7] = 2;
+            IPPU.Mode7CharDirtyFlagCount = 1;
         }
     }
 
     if (PPU.VMA.High)
 	    PPU.VMA.Address += PPU.VMA.Increment;
-//    Memory.FillRAM [0x2119] = Byte;
 }
 
 STATIC inline void REGISTER_2119_linear (uint8 Byte)
@@ -718,7 +651,6 @@ STATIC inline void REGISTER_2119_linear (uint8 Byte)
     uint32 address;
     bool notEqual = false;
     
-    //Memory.VRAM[address = ((PPU.VMA.Address << 1) + 1) & 0xFFFF] = Byte;
     address = ((PPU.VMA.Address << 1) + 1) & 0xFFFF;
     COMPARE_WRITE_VRAM(address, Byte);
 
@@ -730,30 +662,13 @@ STATIC inline void REGISTER_2119_linear (uint8 Byte)
 
         if (address < 32768)
         {
-            //if (address & 1)
-            {
-                IPPU.Mode7CharDirtyFlag[address >> 7] = 2;
-                IPPU.Mode7CharDirtyFlagCount = 1;
-                //if (Byte != 0)
-                //printf ("2119 l m7 ch=%x a=%x byte=%x\n", address >> 7, address >> 1, Byte);
-            }
-            /*else
-            {
-                int tileIdx = address >> 1;
-                if (IPPU.Mode7CharDirtyFlag[Byte] == 2)
-                    IPPU.Mode7CharDirtyFlagCount = 1;
-                
-                gpu3dsSetMode7TileModified(tileIdx, Byte);
-
-                //if (Byte != 0)
-                //    printf ("2119 l m7 idx=%x, byte=%x\n", tileIdx, Byte);
-            }*/
+            IPPU.Mode7CharDirtyFlag[address >> 7] = 2;
+            IPPU.Mode7CharDirtyFlagCount = 1;
         }
     }
 
     if (PPU.VMA.High)
 	    PPU.VMA.Address += PPU.VMA.Increment;
-//    Memory.FillRAM [0x2119] = Byte;
 }
 
 
@@ -789,7 +704,6 @@ STATIC inline void REGISTER_2122(uint8 Byte)
     }
     PPU.CGADD++;
 
-    IPPU.Mode7PaletteDirtyFlag |= 1 << (cgaddr >> 3);
     IPPU.ColorsChanged = TRUE;
 
     if (SNESGameFixes.PaletteCommitLine >= 0)

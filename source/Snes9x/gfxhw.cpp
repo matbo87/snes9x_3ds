@@ -3042,14 +3042,36 @@ void S9xPrepareMode7ExtBGUpdateCharTile(int tileNumber)
 // full texture.
 //---------------------------------------------------------------------------
 
+// Returns one bit per group of 8 colours that changed since the tiles were last cached.
+// Colours restored before the next Mode 7 section must not trigger a tilemap scan.
+static uint32 S9xMode7UpdateCachedColors()
+{
+	static uint16 cachedColors[256];
+	uint32 changedGroups = 0;
+
+	for (int group = 0; group < 32; group++)
+	{
+		uint16 *colors = &IPPU.ScreenColors[group * 8];
+		uint16 *cached = &cachedColors[group * 8];
+
+		if (memcmp(cached, colors, 8 * sizeof(uint16)) != 0)
+		{
+			memcpy(cached, colors, 8 * sizeof(uint16));
+			changedGroups |= 1u << group;
+		}
+	}
+
+	return changedGroups;
+}
+
 // Char-used gate: which tile numbers the tilemap references, 
 // so the palette-dirty pass can skip the 16384-cell scan 
 // when only off-plane chars changed (e.g. SMK static track)
-void S9xPrepareMode7CheckAndMarkPaletteChangedTiles()
+void S9xPrepareMode7CheckAndMarkPaletteChangedTiles(uint32 changedGroups)
 {
 	for (int c = 0; c < 256; c++)
 	{
-		if (IPPU.Mode7PaletteDirtyFlag & IPPU.Mode7CharPaletteMask[c])
+		if (changedGroups & IPPU.Mode7CharPaletteMask[c])
 		{
 			IPPU.Mode7CharDirtyFlag[c] = 2;
 
@@ -3217,15 +3239,40 @@ inline bool S9xMode7NeedsExtBG()
 	return (Memory.FillRAM [0x2133] & 0x40) && ((GFX.r212c | GFX.r212d) & 3) != 1;
 }
 
+uint32 Mode7DeferredTilemap[16384 / 32];
+bool   Mode7HasDeferredTilemap = false;
+
+static void S9xApplyMode7DeferredTilemap()
+{
+	for (int w = 0; w < 16384 / 32; w++)
+	{
+		uint32 bits = Mode7DeferredTilemap[w];
+		Mode7DeferredTilemap[w] = 0;
+
+		for (; bits; bits &= bits - 1)
+		{
+			int i = (w << 5) + __builtin_ctz(bits);
+			gpu3dsSetMode7TileModified(i, Memory.VRAM[i * 2]);
+		}
+	}
+	Mode7HasDeferredTilemap = false;
+}
+
 //---------------------------------------------------------------------------
 // Prepare the Mode 7 texture. This will be done only once in a single frame,
 // or again if BG2 is switched on mid-frame.
 //---------------------------------------------------------------------------
 void S9xPrepareMode7()
 {
+	// A second call in the same frame must not pick up writes meant for the next one.
+	if (Mode7HasDeferredTilemap && !IPPU.Mode7Prepared)
+		S9xApplyMode7DeferredTilemap();
+
 	// BG2 never uses direct colour. With both BGs on, BG1 only shows where the priority bit is clear.
 	uint8 extbg = S9xMode7NeedsExtBG();
 	uint8 directColour = (GFX.r2130 & 1) && (!extbg || (GFX.r212c | GFX.r212d) & 1);
+
+	uint32 changedGroups = S9xMode7UpdateCachedColors();
 
 	// Re-cache all tiles when the colour source changes
 	//
@@ -3233,7 +3280,7 @@ void S9xPrepareMode7()
 	{
 		IPPU.Mode7EXTBGFlag = extbg;
 		IPPU.Mode7DirectColourFlag = directColour;
-		IPPU.Mode7PaletteDirtyFlag = 0xffffffff;
+		changedGroups = 0xffffffff;
 	}
 
 	// Prepare the palette
@@ -3243,7 +3290,7 @@ void S9xPrepareMode7()
 		if (IPPU.DirectColourMapsNeedRebuild)
 		{ 
 			S9xBuildDirectColourMaps ();
-			IPPU.Mode7PaletteDirtyFlag = 0xffffffff;
+			changedGroups = 0xffffffff;
 		} 
 		GFX.ScreenColors = DirectColourMaps [0]; 
     } 
@@ -3255,14 +3302,13 @@ void S9xPrepareMode7()
 	// If any of the palette colours in a palette group have changed, 
 	// then we must refresh all tiles having those colours in that group.
 	//
-	if (IPPU.Mode7PaletteDirtyFlag)
+	if (changedGroups)
 	{
 		// EXTBG pixels 0x80-0xff use colours 0-127, but the char masks record them as groups 16-31
 		if (IPPU.Mode7EXTBGFlag)
-			IPPU.Mode7PaletteDirtyFlag |= IPPU.Mode7PaletteDirtyFlag << 16;
+			changedGroups |= changedGroups << 16;
 
-		S9xPrepareMode7CheckAndMarkPaletteChangedTiles();
-		IPPU.Mode7PaletteDirtyFlag = 0;
+		S9xPrepareMode7CheckAndMarkPaletteChangedTiles(changedGroups);
 	}
 
 	// If any of the characters are updated due to palette changes,
@@ -4160,6 +4206,9 @@ void S9xUpdateScreenHardware ()
 
 	if (RenderThisSection)
 	{
+		if (PPU.BGMode == 7)
+			IPPU.Mode7Drawn = 1;
+
 		VerticalSections *windowLRSections = &IPPU.WindowLRSections;
 		// Tag all overlapping WindowLR sections for the current scanline range.
 		// We do this only when the range will actually be rendered.

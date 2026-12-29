@@ -743,6 +743,7 @@ void S9xStartScreenRefresh ()
 		GFX.Delta = (GFX.SubScreen - GFX.Screen) >> 1;
 
 		IPPU.Mode7Prepared = 0;
+		IPPU.Mode7Drawn = 0;
 
     }
 
