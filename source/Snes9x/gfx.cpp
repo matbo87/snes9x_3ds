@@ -742,9 +742,6 @@ void S9xStartScreenRefresh ()
 		GFX.DepthDelta = GFX.SubZBuffer - GFX.ZBuffer;
 		GFX.Delta = (GFX.SubScreen - GFX.Screen) >> 1;
 
-		IPPU.Mode7Prepared = 0;
-		IPPU.Mode7Drawn = 0;
-
     }
 
 	// Bug fix: All vertical sections should be reset

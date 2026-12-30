@@ -460,6 +460,11 @@ void gpu3dsPrepareSnesScreenForNextFrame() {
     
     gpu3dsResetLayers(list);
 
+    // Not in S9xStartScreenRefresh: a long DMA can run past the frame end,
+    // so the next refresh starts before the atlas of this frame is built.
+    IPPU.Mode7Prepared = 0;
+    IPPU.Mode7Drawn = 0;
+
     // flip snes VBOs to the alternate half of the buffer
     // make sure this is called BEFORE S9xMainLoop so that vertex writes go to different memory
 	gpu3dsPrepareListForNextFrame(&GPU3DS.vertices[VBO_SCENE_RECT], true);
