@@ -13,6 +13,9 @@
 #define MAX_VERTICES_MODE7_LINE     8192
 #define MAX_VERTICES_MODE7_TILE     16388
 
+// Decoded copies of the 256 Mode 7 chars: the normal one, plus one per later area in split frames.
+#define MODE7_TILE_SETS             4
+
 #define MAX_VERTICES_QUAD           256
 // Split screen strip rows to avoid texcoord errors on hardware.
 // GPU cost jumps at six segments.
@@ -209,6 +212,7 @@ typedef struct
     GPU_TEXCOLOR    mode7TextureFormat;
     bool            mode7SectionsModified[4];
     bool            mode7TilesModified;
+    bool            mode7Tile0Outdated; // SNES_MODE7_TILE_0 not redrawn since the tiles changed
 
     SRender2xState  render2x;       // 512px internal SNES render path:
                                     // true hires for Mode 5, finer Mode 7 sampling, doubled geometry elsewhere
@@ -376,7 +380,7 @@ inline void __attribute__((always_inline)) gpu3dsAddMode7LineVertexes(
 }
 
 
-inline void __attribute__((always_inline)) gpu3dsSetMode7TileModified(int idx, u8 data)
+inline void __attribute__((always_inline)) gpu3dsSetMode7TileModified(int idx, u16 data)
 {
     SMode7TileVertex *m7vertices = &((SMode7TileVertex *)GPU3DS.vertices[VBO_MODE7_TILE].data) [idx];
 

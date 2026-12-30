@@ -1178,6 +1178,7 @@ void gpu3dsResetState()
     GPU3DS.currentRenderState.target = TARGET_UNSET;
     GPU3DS.currentRenderState.depthTest = SGPU_STATE_UNSET;
     GPU3DS.currentRenderState.textureOffset = SGPU_STATE_UNSET;
+    GPU3DS.currentRenderState.textureRepeat = SGPU_STATE_UNSET;
     
     // Set applied to same values so no spurious diffs occur before first frame
     GPU3DS.appliedRenderState = GPU3DS.currentRenderState;
@@ -1224,7 +1225,8 @@ void gpu3dsBindTexture(SGPU_TEXTURE_ID textureId, int unit)
     }
     else if  (textureId == SNES_MODE7_FULL)
     {
-        GPU_TEXTURE_WRAP_PARAM wrap = PPU.Mode7Repeat == 0 ? GPU_REPEAT : GPU_CLAMP_TO_BORDER;
+        // Stored per section: $211A can change mid-frame, and sections are drawn after the frame.
+        GPU_TEXTURE_WRAP_PARAM wrap = GPU3DS.currentRenderState.textureRepeat == SGPU_STATE_ENABLED ? GPU_REPEAT : GPU_CLAMP_TO_BORDER;
         C3D_TexSetWrap(&texture->tex, wrap, wrap);
 
         GPU_TEXTURE_FILTER_PARAM m7filter = settings3DS.Mode7BilinearFilter ? GPU_LINEAR : GPU_NEAREST;

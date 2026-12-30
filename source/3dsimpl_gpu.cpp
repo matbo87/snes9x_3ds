@@ -161,6 +161,7 @@ u64 gpu3dsGetLayerPackedMask(LAYER_ID id, bool firstSection) {
     {
         return PACKED_MASK_TEX_BIND
             | PACKED_MASK_TEX_ENV // Mode 7 EXTBG priority pass
+            | PACKED_MASK_TEX_REPEAT // Mode 7 map
             | PACKED_MASK_STENCIL
             | PACKED_MASK_ALPHA_TEST
             | PACKED_MASK_TEX_OFFSET;
@@ -394,7 +395,16 @@ void gpu3dsDrawLayers(SLayerList *list) {
 
 void gpu3dsDrawMode7Texture()
 {
-    if (!IPPU.Mode7Prepared || !GPU3DSExt.mode7TilesModified) return;
+    if (!IPPU.Mode7Prepared) return;
+
+    if (GPU3DSExt.mode7TilesModified)
+        GPU3DSExt.mode7Tile0Outdated = true;
+
+    // $211A can change mid-frame, so check whether any queued section uses tile 0.
+    SLayer *layers = GPU3DSExt.layerList.layers;
+    bool drawTile0 = GPU3DSExt.mode7Tile0Outdated && (layers[LAYER_BG0].m7Tile0 || layers[LAYER_BG1].m7Tile0);
+
+    if (!GPU3DSExt.mode7TilesModified && !drawTile0) return;
 
 	t3dsStartTimer(TIMER_DRAW_M7_TEXTURE);
 	gpu3dsSetMode7TexturesPixelFormat(IPPU.Mode7EXTBGFlag ? GPU_RGBA4 : GPU_RGBA5551);
@@ -432,12 +442,10 @@ void gpu3dsDrawMode7Texture()
 
 	GPU3DSExt.mode7TilesModified = false;
 
-	// SNES_MODE7_TILE_0 is only sampled when Mode7Repeat is 3 ("repeat tile 0
-	// across the plane"). Modes 0 and 2 (wrap / fill with colour 0) don't
-	// sample it. Skipping the bake saves one draw + one render-target switch
-	// every Mode 7 frame on those modes.
-	if (PPU.Mode7Repeat == 3)
+	// Skipping an unused tile 0 saves a draw and a render-target switch.
+	if (drawTile0)
 	{
+		GPU3DSExt.mode7Tile0Outdated = false;
 		GPU3DS.currentRenderState.target = TARGET_SNES_MODE7_TILE_0;
 		gpu3dsDraw(list, NULL, 4, 16384);
 	}

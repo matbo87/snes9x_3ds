@@ -3,7 +3,7 @@
 #include "3dsimpl_tilecache.h"
 
 
-#define MODE7_TILE_COUNT         256
+#define MODE7_TILE_COUNT         (256 * MODE7_TILE_SETS)
 #define TILE_CACHE_TILE_BYTES    128     // one 8x8 character; a 16x16 BG tile uses four
 
 // Second copy of each tile cache, so decoding can continue while the GPU
@@ -33,7 +33,7 @@ static u32 snesTileCacheOffsetForTile(u32 p)
 
 static u32 mode7TileCacheOffsetForTile(u32 p)
 {
-    return ((15 - ((p >> 4) & 15)) * 16 + (p & 15)) * TILE_CACHE_TILE_BYTES;
+    return ((MODE7_TILE_COUNT / 16 - 1 - (p >> 4)) * 16 + (p & 15)) * TILE_CACHE_TILE_BYTES;
 }
 
 void cache3dsCopyMode7TilesToAtlas(const SMode7TileVertex *vertices, int from)
@@ -44,7 +44,7 @@ void cache3dsCopyMode7TilesToAtlas(const SMode7TileVertex *vertices, int from)
         if (vertices[slot].Position.w != GPU3DSExt.mode7FrameCount)
             continue;
 
-        const u8 tile = vertices[slot].Position.z;
+        const u16 tile = vertices[slot].Position.z;
         memcpy(atlas + snesTileCacheOffsetForTile(slot),
                tiles + mode7TileCacheOffsetForTile(tile), TILE_CACHE_TILE_BYTES);
     }

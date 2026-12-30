@@ -892,7 +892,8 @@ void S9xSetPPU (uint8 Byte, uint16 Address)
 				// Bug fix: Make sure we also flush redraw if there's a change
 				// to the pseudo hi-res flag
 				//
-				if((Memory.FillRAM [0x2133] ^ Byte)&(3 | 8))
+				// EXTBG only matters in mode 7
+				if((Memory.FillRAM [0x2133] ^ Byte)&(PPU.BGMode == 7 ? (3 | 8 | 0x40) : (3 | 8)))
 				{
 					DEBUG_FLUSH_REDRAW(Address, Byte); FLUSH_REDRAW ();
 					if((Memory.FillRAM [0x2133] ^ Byte)&2)

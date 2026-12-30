@@ -720,6 +720,7 @@ inline void __attribute__((always_inline)) S9xCommitLayerSection(bool reuseVerti
 // highPriority: EXTBG BG2 pass that keeps only pixels with the priority bit set
 inline void __attribute__((always_inline)) S9xCommitMode7LayerSection(bool reuseVertices, int layer, bool sub, SGPU_TEXTURE_ID texture, bool highPriority) {
 	renderState.textureBind = texture;
+	renderState.textureRepeat = PPU.Mode7Repeat == 0 ? SGPU_STATE_ENABLED : SGPU_STATE_DISABLED;
 	renderState.stencilTest = S9xComputeAndEnableStencilFunction(layer, sub);
 	renderState.alphaTest = ALPHA_TEST_NE_ZERO;
 	renderState.textureEnv = highPriority ? TEX_ENV_MODE7_HIGH_PRIORITY : TEX_ENV_REPLACE_TEXTURE0_COLOR_ALPHA;
@@ -3076,13 +3077,35 @@ void S9xPrepareMode7CheckAndMarkPaletteChangedTiles(uint32 changedGroups)
 			IPPU.Mode7CharDirtyFlag[c] = 2;
 
 			// Always dirty, but scan now only if the char is on the map.
-			// Off-map chars re-cache later via REGISTER_2118. 
-			// Repeat tile 0 is drawn outside the tilemap, so force it in Mode7Repeat 3.
-			bool used = IPPU.Mode7CharUsed[c] || (c == 0 && PPU.Mode7Repeat == 3);
-			if (!IPPU.Mode7CharUsedValid || used)
+			// Off-map chars re-cache later via REGISTER_2118,
+			// repeated tile 0 in S9xMode7UpdateRepeatedTile0.
+			if (!IPPU.Mode7CharUsedValid || IPPU.Mode7CharUsed[c])
 				IPPU.Mode7CharDirtyFlagCount = 1;
 		}
 	}
+}
+
+static void S9xMode7BuildColorsRGBA4(uint16 *dest, const uint16 *colors, bool extbg)
+{
+	if (!extbg)
+	{
+		for (int i = 0; i < 256; i++)
+			dest[i] = GFX.ScreenRGB555toRGBA4[colors[i]];
+		return;
+	}
+
+	// Prepare the 128 color palette by duplicate colors from 0-127 to 128-255
+	//
+	// Low priority (set the alpha to 0xe, and make use of the inprecise
+	// floating point math to achieve the same alpha translucency)
+	//
+	for (int i = 0; i < 128; i++)
+		dest[i] = GFX.ScreenRGB555toRGBA4[colors[i]] & 0xfffe;
+	// High priority
+	for (int i = 0; i < 128; i++)
+		dest[i + 128] = GFX.ScreenRGB555toRGBA4[IPPU.ScreenColors[i]];
+	// 0x80 is BG2 colour 0 with the priority bit: transparent
+	dest[128] = 0;
 }
 
 void S9xPrepareMode7CheckAndUpdateCharTiles()
@@ -3134,20 +3157,6 @@ void S9xPrepareMode7CheckAndUpdateCharTiles()
 	//if (!Memory.FillRAM [0x2133] & 0x40)
 	if (!IPPU.Mode7EXTBGFlag)
 	{
-		// Bug fix: Super Mario Kart Bowser Castle's tile 0 
-		//
-		if (PPU.Mode7Repeat == 3)
-		{
-			tileNumber = 0;
-			charFlag = charDirtyFlag[tileNumber]; 
-			if (charFlag == 2)
-			{
-				S9xPrepareMode7UpdateCharTile(tileNumber);
-				charDirtyFlag[tileNumber] = 1;
-				GPU3DSExt.mode7TilesModified = true;
-			}
-		} 
-		
 		// Normal BG with 256 colours
 		//
 		for (int i = 0; i < 16384; )
@@ -3175,34 +3184,9 @@ void S9xPrepareMode7CheckAndUpdateCharTiles()
 	}
 	else
 	{
-		// Bug fix: Super Mario Kart Bowser Castle's tile 0 
-		//
-		if (PPU.Mode7Repeat == 3)
-		{
-			tileNumber = 0;
-			charFlag = charDirtyFlag[tileNumber]; 
-			if (charFlag == 2)
-			{
-				S9xPrepareMode7ExtBGUpdateCharTile(tileNumber);
-				charDirtyFlag[tileNumber] = 1;
-				GPU3DSExt.mode7TilesModified = true;
-			}
-		} 
-		
-		// Prepare the 128 color palette by duplicate colors from 0-127 to 128-255
-		//
-		// Low priority (set the alpha to 0xe, and make use of the inprecise
-		// floating point math to achieve the same alpha translucency)
-		//
-		for (int i = 0; i < 128; i++)
-			GFX.ScreenColors128[i] = GFX.ScreenRGB555toRGBA4[GFX.ScreenColors[i]] & 0xfffe;		
-		// High priority 	
-		for (int i = 0; i < 128; i++)
-			GFX.ScreenColors128[i + 128] = GFX.ScreenRGB555toRGBA4[IPPU.ScreenColors[i]];		
-		// 0x80 is BG2 colour 0 with the priority bit: transparent
-		GFX.ScreenColors128[128] = 0;
+		S9xMode7BuildColorsRGBA4(GFX.ScreenColors128, GFX.ScreenColors, IPPU.Mode7EXTBGFlag == MODE7_FORMAT_EXTBG);
 
-		// Ext BG with 128 colours
+		// Ext BG with 128 colours, or BG1 with 256 colours in a split frame
 		//
 		for (int i = 0; i < 16384; )
 		{
@@ -3258,6 +3242,85 @@ static void S9xApplyMode7DeferredTilemap()
 	Mode7HasDeferredTilemap = false;
 }
 
+// A split frame switches EXTBG between two drawn Mode 7 areas (Magic Boy intro).
+// The areas share the chars but not the palette, so each later area gets its own tile set.
+static struct
+{
+	uint8  area;                // tile set of the current area, 0 = the normal one
+	uint8  extbgBit;            // $2133 bit 6 of the current area
+	bool   split;               // EXTBG switched in this frame, or in the previous one until the first prepare
+	uint16 colors[MODE7_TILE_SETS][256];
+} Mode7Areas;
+
+// Points the atlas cells under the current section to the tile set of its area.
+// If two areas show the same cell, the lower one wins.
+static void S9xMode7AssignAreaCells()
+{
+	int prevRow = -1, prevX = 0, prevA = 0;
+
+	for (int Y = GFX.StartY; Y <= (int)GFX.EndY; Y++)
+	{
+		struct SLineMatrixData *p = &LineMatrixData [Y];
+
+		int HOffset = ((int) LineData [Y].BG[0].HOffset << M7) >> M7;
+		int VOffset = ((int) LineData [Y].BG[0].VOffset << M7) >> M7;
+		int CentreX = ((int) p->CentreX << M7) >> M7;
+		int CentreY = ((int) p->CentreY << M7) >> M7;
+
+		int yy = Y + CLIP_10_BIT_SIGNED(VOffset - CentreY);
+		int xx = CLIP_10_BIT_SIGNED(HOffset - CentreX);
+		int a = p->MatrixA;
+		int c = p->MatrixC;
+
+		// the GPU samples at pixel centers
+		int x = a * xx + p->MatrixB * yy + (CentreX << 8) + (a >> 1);
+		int y = c * xx + p->MatrixD * yy + (CentreY << 8) + (c >> 1);
+
+		// unrotated: lines within the same tile row touch the same cells
+		int row = c == 0 ? (y >> 11) & 0xffff : -1;
+		if (row >= 0 && row == prevRow && x == prevX && a == prevA)
+			continue;
+		prevRow = row;
+		prevX = x;
+		prevA = a;
+
+		int prevCell = -1;
+		for (int i = 0; i < 256; i++, x += a, y += c)
+		{
+			if (PPU.Mode7Repeat && ((x | y) & ~0x3ffff))
+				continue;
+
+			int cell = ((y >> 4) & 0x3f80) | ((x >> 11) & 0x7f);
+			if (cell == prevCell)
+				continue;
+			prevCell = cell;
+
+			gpu3dsSetMode7TileModified(cell, Mode7Areas.area * 256 + Memory.VRAM[cell * 2]);
+
+			// back to the normal tile set in the next frame
+			Mode7DeferredTilemap[cell >> 5] |= 1u << (cell & 31);
+		}
+	}
+	Mode7HasDeferredTilemap = true;
+}
+
+static void S9xMode7UpdateArea()
+{
+	uint16 *cachedColors = Mode7Areas.colors[Mode7Areas.area];
+	uint16 colors[256];
+	S9xMode7BuildColorsRGBA4(colors, IPPU.ScreenColors, S9xMode7NeedsExtBG());
+
+	if (memcmp(cachedColors, colors, sizeof(colors)) != 0)
+	{
+		uint32 paletteMask;
+		memcpy(cachedColors, colors, sizeof(colors));
+		for (int c = 0; c < 256; c++)
+			cache3dsCacheSnesTileToMode7TexturePosition(&Memory.VRAM[1 + c * 128], colors, Mode7Areas.area * 256 + c, &paletteMask);
+	}
+
+	S9xMode7AssignAreaCells();
+}
+
 //---------------------------------------------------------------------------
 // Prepare the Mode 7 texture. This will be done only once in a single frame,
 // or again if BG2 is switched on mid-frame.
@@ -3269,8 +3332,9 @@ void S9xPrepareMode7()
 		S9xApplyMode7DeferredTilemap();
 
 	// BG2 never uses direct colour. With both BGs on, BG1 only shows where the priority bit is clear.
-	uint8 extbg = S9xMode7NeedsExtBG();
-	uint8 directColour = (GFX.r2130 & 1) && (!extbg || (GFX.r212c | GFX.r212d) & 1);
+	bool needsExtBG = S9xMode7NeedsExtBG();
+	uint8 extbg = needsExtBG ? MODE7_FORMAT_EXTBG : Mode7Areas.split ? MODE7_FORMAT_BG1_RGBA4 : MODE7_FORMAT_BG1;
+	uint8 directColour = (GFX.r2130 & 1) && (!needsExtBG || (GFX.r212c | GFX.r212d) & 1);
 
 	uint32 changedGroups = S9xMode7UpdateCachedColors();
 
@@ -3317,6 +3381,9 @@ void S9xPrepareMode7()
 	//
 	if (IPPU.Mode7CharDirtyFlagCount)
 	{
+		// chars may have changed: decode the other tile sets again
+		memset(Mode7Areas.colors, 0, sizeof(Mode7Areas.colors));
+
 		S9xPrepareMode7CheckAndUpdateCharTiles();
 
 		for (int i = 0; i < 256; )
@@ -3346,6 +3413,61 @@ void S9xPrepareMode7()
 	
 		IPPU.Mode7CharDirtyFlagCount = 0;
 	}
+}
+
+// Repeated tile 0 may not be on the map, so the map scan can miss it (SMK Bowser Castle).
+// Checked for every section, since $211A can change mid-frame.
+static void S9xMode7UpdateRepeatedTile0()
+{
+	if (PPU.Mode7Repeat != 3 || IPPU.Mode7CharDirtyFlag[0] != 2)
+		return;
+
+	if (!IPPU.Mode7EXTBGFlag)
+		S9xPrepareMode7UpdateCharTile(0);
+	else
+	{
+		S9xMode7BuildColorsRGBA4(GFX.ScreenColors128, GFX.ScreenColors, IPPU.Mode7EXTBGFlag == MODE7_FORMAT_EXTBG);
+		S9xPrepareMode7ExtBGUpdateCharTile(0);
+	}
+
+	// decoded, but map cells using it are still marked by the next scan
+	IPPU.Mode7CharDirtyFlag[0] = 1;
+	GPU3DSExt.mode7Tile0Outdated = true;
+}
+
+static void S9xUpdateMode7(bool visible)
+{
+	uint8 extbgBit = Memory.FillRAM [0x2133] & 0x40;
+
+	if (!IPPU.Mode7Prepared)
+	{
+		S9xPrepareMode7();
+		IPPU.Mode7Prepared = 1;
+		Mode7Areas.area = 0;
+		Mode7Areas.split = false;
+	}
+
+	if (!visible)
+		return;
+
+	if (!IPPU.Mode7Drawn)
+		Mode7Areas.extbgBit = extbgBit;
+	else if (extbgBit != Mode7Areas.extbgBit)
+	{
+		Mode7Areas.extbgBit = extbgBit;
+		Mode7Areas.split = true;
+
+		// All areas share the atlas format. If it doesn't fit yet, split from the next frame on.
+		if (IPPU.Mode7EXTBGFlag != MODE7_FORMAT_BG1 && Mode7Areas.area < MODE7_TILE_SETS - 1)
+			Mode7Areas.area++;
+	}
+
+	if (Mode7Areas.area)
+		S9xMode7UpdateArea();
+	else if (IPPU.Mode7EXTBGFlag != MODE7_FORMAT_EXTBG && S9xMode7NeedsExtBG())
+		S9xPrepareMode7();
+
+	S9xMode7UpdateRepeatedTile0();
 }
 
 //---------------------------------------------------------------------------
@@ -3609,13 +3731,14 @@ void S9xRenderScreenHardware (bool8 sub)
 				if (bgEnabled[bg] && LayerRender.shouldRenderThisSegment[bg]) \
 				{ \
 					int depth = bgAlpha[bg] + d*256; \
-					if (tile0) \
+					/* the high priority pass would cover low priority pixels inside the map */ \
+					if (tile0 && !highPriority) \
 						S9xDrawBackgroundMode7HardwareRepeatTile0(bg, sub, depth, highPriority); \
 					S9xDrawBackgroundMode7Hardware(bg, sub, depth, highPriority); \
 				} \
 
 			bool isTile0 = PPU.Mode7Repeat == 3;
-            if (IPPU.Mode7EXTBGFlag) {
+            if (IPPU.Mode7EXTBGFlag && (Memory.FillRAM [0x2133] & 0x40)) {
                 DRAW_M7BG(1, 2, 0, isTile0);
                 DRAW_M7BG(1, 8, 1, isTile0);
             }
@@ -4174,11 +4297,8 @@ void S9xUpdateScreenHardware ()
 	renderState.alphaBlending = ALPHA_BLENDING_DISABLED;
 	renderState.textureOffset = SGPU_STATE_DISABLED;
 	
-	if (PPU.BGMode == 7 && (!IPPU.Mode7Prepared || (!IPPU.Mode7EXTBGFlag && S9xMode7NeedsExtBG())))
-	{
-		S9xPrepareMode7();
-		IPPU.Mode7Prepared = 1;
-	}
+	if (PPU.BGMode == 7)
+		S9xUpdateMode7(RenderThisSection);
 	
 	// Vertical sections
 	// We commit the current values to create a new section up

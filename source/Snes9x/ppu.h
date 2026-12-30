@@ -38,6 +38,11 @@ struct ClipData {
 
 
 
+// Mode 7 atlas format
+#define MODE7_FORMAT_BG1        0   // RGBA5551
+#define MODE7_FORMAT_EXTBG      1   // RGBA4, alpha holds the priority
+#define MODE7_FORMAT_BG1_RGBA4  2   // BG1 colours in a frame that also has an EXTBG area
+
 struct InternalPPU {
     bool8  ColorsChanged;
     uint8  HDMA;
@@ -89,7 +94,7 @@ struct InternalPPU {
     uint8  Mode7CharDirtyFlag [256];
     uint8  Mode7Prepared;
     uint8  Mode7Drawn;          // a visible Mode 7 section was drawn this frame
-    uint8  Mode7EXTBGFlag;
+    uint8  Mode7EXTBGFlag;      // MODE7_FORMAT_*
     uint8  Mode7DirectColourFlag;
 
     bool   Mode7CharUsed [256];
