@@ -639,6 +639,7 @@ void S9xStartScreenRefresh ()
 	IPPU.HDMAPalette4BGMask[2] = 0;
 	IPPU.HDMAPalette4BGMask[3] = 0;
 	IPPU.HDMAPalette16Mask = 0;
+	memset(IPPU.PaletteChangeLine, 0, sizeof(IPPU.PaletteChangeLine));
 	IPPU.HDMAAnyCGRAMTouched = FALSE;
 	IPPU.InHDMA = FALSE;
 

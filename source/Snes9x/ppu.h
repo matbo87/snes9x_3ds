@@ -117,6 +117,7 @@ struct InternalPPU {
     // [bank] uses bit [pal] where bank = startPalette >> 5 and pal is 0-15.
     uint16 HDMAPalette4BGMask[4];
     uint16 HDMAPalette16Mask;
+    uint8  PaletteChangeLine[16];       // first line this frame on which a non-HDMA write changed the palette
 
     // Added for register change optimization.
     // Helps in reducing number of FLUSH_REDRAWs per frame.
@@ -740,7 +741,18 @@ STATIC inline void REGISTER_2122(uint8 Byte)
     {
         S9xUpdatePaletteHashesForCgaddr(cgaddr, oldScreenColor, newScreenColor);
 
-        if (IPPU.InHDMA)
+        // Two texture slots per tile cover one change per frame. A second one,
+        // e.g. by DMA from an IRQ handler (Top Gear 3000 road), needs the variants as well.
+        bool useVariants = IPPU.InHDMA;
+        if (!useVariants && IPPU.CurrentLine > 0 && CPU.V_Counter <= PPU.ScreenHeight)
+        {
+            uint8 *changeLine = &IPPU.PaletteChangeLine[cgaddr >> 4];
+            if (*changeLine == 0)
+                *changeLine = IPPU.CurrentLine;
+            useVariants = *changeLine != IPPU.CurrentLine;
+        }
+
+        if (useVariants)
         {
             IPPU.HDMAAnyCGRAMTouched = TRUE;
             IPPU.HDMAPalette16Mask |= (1 << (cgaddr >> 4));
