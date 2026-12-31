@@ -634,6 +634,10 @@ const char *funcName[] = { "NVR", "ALW", "EQ ", "NEQ" };
 
 inline u32 S9xComputeAndEnableStencilFunction(int layer, int subscreen)
 {
+	// Modes 5/6: the main/sub blend replaces the interleaved columns, so $2130 must not mask it.
+	if (layer == LAYER_BACKDROP && subscreen == 1 && (PPU.BGMode == 5 || PPU.BGMode == 6))
+		return (u32)STENCIL_TEST_DISABLED;
+
 	if (!IPPU.WindowingEnabled)
 	{
 		if (layer != LAYER_BACKDROP || PPU.BGMode == 5 || PPU.BGMode == 6)
@@ -2718,7 +2722,8 @@ inline void __attribute__((always_inline)) S9xDrawOBJTileHardware2 (
 	// Remove the test for sub screen (fixed Mickey mouse transparency problem when Mickey's
 	// talking to the wizard)
 	//
-	if (pal < 4)
+	// Modes 5/6 need it for the main/sub blend.
+	if (pal < 4 && PPU.BGMode != 5 && PPU.BGMode != 6)
 		depth = depth & 0xfff;		// remove the alpha.
 
 	// at full 512px, texels are stretched 1->2px via nearest
@@ -3680,6 +3685,7 @@ void S9xRenderScreenHardware (bool8 sub)
 	if (LAYER_BUILD_ENABLED(LAYER_BACKDROP))
 		S9xUpdateBackdropSections(!isMode5or6 && sub, sub, bgAlpha[LAYER_BACKDROP]);
 	renderState.textureEnv = TEX_ENV_REPLACE_TEXTURE0_COLOR_ALPHA;
+	renderState.textureOffset = TEX_OFFSET_NONE;
 
 	if (bgEnabled[LAYER_OBJ] && LayerRender.shouldRenderThisSegment[LAYER_OBJ]) {
 		S9xDrawOBJSHardware(sub, bgAlpha[LAYER_OBJ], 0);
@@ -3688,7 +3694,13 @@ void S9xRenderScreenHardware (bool8 sub)
 	// At 256px, textureOffset interleaves main/sub into a 512->256 box downsample.
 	// With the prefilter it shifts the main screen 1px left instead,
 	// so the main/sub blend averages adjacent columns before the downscale.
-	bool hiresMainShift = !sub && (!GPU3DSExt.render2x.enabled || GPU3DSExt.render2x.hiresPrefilter);
+	SGPU_TEX_OFFSET hiresOffset = TEX_OFFSET_NONE;
+	if (IPPU.Interlace && GPU3DSExt.render2x.enabled) {
+		// A line covers two source rows: main draws the even one, sub the odd one below it.
+		if (sub) hiresOffset = TEX_OFFSET_ROW;
+	}
+	else if (!sub && (!GPU3DSExt.render2x.enabled || GPU3DSExt.render2x.hiresPrefilter))
+		hiresOffset = TEX_OFFSET_COLUMN;
 
     switch (PPU.BGMode) {
         case 0:
@@ -3717,12 +3729,12 @@ void S9xRenderScreenHardware (bool8 sub)
 			DRAW_4COLOR_OFFSET_BG_INLINE(1, 0, 2, 8);
             break;
         case 5:
-			renderState.textureOffset = (hiresMainShift && !MOSAIC_GATE(0) && !MOSAIC_GATE(1)) ? SGPU_STATE_ENABLED : SGPU_STATE_DISABLED;
+			renderState.textureOffset = (MOSAIC_GATE(0) || MOSAIC_GATE(1)) ? TEX_OFFSET_NONE : hiresOffset;
 			DRAW_16COLOR_HIRES_BG_INLINE(0, 0, 5, 11);
 			DRAW_4COLOR_HIRES_BG_INLINE(1, 0, 2, 8);
             break;
         case 6:
-			renderState.textureOffset = (hiresMainShift && !MOSAIC_GATE(0)) ? SGPU_STATE_ENABLED : SGPU_STATE_DISABLED;
+			renderState.textureOffset = MOSAIC_GATE(0) ? TEX_OFFSET_NONE : hiresOffset;
 			DRAW_16COLOR_HIRES_OFFSET_BG_INLINE(0, 0, 5, 11);
             break;
 
@@ -4295,7 +4307,7 @@ void S9xUpdateScreenHardware ()
 	renderState.stencilTest = STENCIL_TEST_DISABLED;
 	renderState.alphaTest = ALPHA_TEST_DISABLED;
 	renderState.alphaBlending = ALPHA_BLENDING_DISABLED;
-	renderState.textureOffset = SGPU_STATE_DISABLED;
+	renderState.textureOffset = TEX_OFFSET_NONE;
 	
 	if (PPU.BGMode == 7)
 		S9xUpdateMode7(RenderThisSection);

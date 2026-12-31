@@ -4,6 +4,7 @@
 .fvec       textureOffset       ; #5 
                                 ; x = texture offset (0.0 or 1.0 for mode5/6 hi-res flipping)
                                 ; y = position x offset (0.0 or -1.0 for the mode 5/6 prefilter)
+                                ; z = texture y offset (0.0 or 1.0 for the second mode5/6 interlace row)
 
 ; Constants
 .constf c_base          (0, 1, 2, 8)    ; (x, y, z, w)
@@ -40,7 +41,7 @@
     mov     r1, c_base
     mov     r2, c_tex
     
-    add     r10.x, textureOffset.x, r10.x
+    add     r10.xy, textureOffset.xz, r10.xy
     add     r0.x, textureOffset.y, r0.x
 
     cmp     r0.z, eq, eq, r1.x

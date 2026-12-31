@@ -161,6 +161,14 @@ typedef enum {
     SGPU_STATE_UNSET,
 } SGPU_STATE;
 
+// Modes 5/6: which second sample the main/sub blend averages
+typedef enum {
+    TEX_OFFSET_NONE,
+    TEX_OFFSET_COLUMN,
+    TEX_OFFSET_ROW,
+    TEX_OFFSET_UNSET,
+} SGPU_TEX_OFFSET;
+
 typedef enum {
     TOP_MODE_2D   = 0,
     TOP_MODE_3D   = 1,
@@ -244,7 +252,7 @@ typedef union {
         SGPU_TEX_ENV textureEnv : BW_TEX_ENV; // max enum value = 7
 
         SGPU_ALPHA_TEST alphaTest : BW_ALPHA_TEST;
-        SGPU_STATE textureOffset : BW_TEX_OFFSET;
+        SGPU_TEX_OFFSET textureOffset : BW_TEX_OFFSET;
         SGPU_STATE depthTest : BW_DEPTH_TEST;
 
         SGPU_SHADER_PROGRAM shader : BW_SHADER;

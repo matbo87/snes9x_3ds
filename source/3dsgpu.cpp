@@ -573,10 +573,12 @@ void gpu3dsSetShaderAndUniforms(SGPURenderState *state, u64 diff, bool targetUpd
     if (state->shader == SPROGRAM_TILES && (shaderUpdated || (diff & PACKED_MASK_TEX_OFFSET))) {
         // x: texcoord offset at 256px. y: position offset for the prefilter,
         // since a texcoord offset would sample past the tile at 512px.
-        bool enabled = state->textureOffset == SGPU_STATE_ENABLED;
-        bool shiftPosition = enabled && GPU3DSExt.render2x.hiresPrefilter;
+        // z: texcoord offset to the second row in interlace.
+        bool column = state->textureOffset == TEX_OFFSET_COLUMN;
+        bool shiftPosition = column && GPU3DSExt.render2x.hiresPrefilter;
         C3D_FVUnifSet(GPU_VERTEX_SHADER, GPU3DS.shaderULocs[ULOC_TEX_OFFSET],
-            enabled && !shiftPosition ? 1.0f : 0.0f, shiftPosition ? -1.0f : 0.0f, 0.0f, 0.0f);
+            column && !shiftPosition ? 1.0f : 0.0f, shiftPosition ? -1.0f : 0.0f,
+            state->textureOffset == TEX_OFFSET_ROW ? 1.0f : 0.0f, 0.0f);
     }
 
     if (shaderUpdated && state->shader == SPROGRAM_MODE7) {
@@ -1177,7 +1179,7 @@ void gpu3dsResetState()
     GPU3DS.currentRenderState.shader = SPROGRAM_UNSET;
     GPU3DS.currentRenderState.target = TARGET_UNSET;
     GPU3DS.currentRenderState.depthTest = SGPU_STATE_UNSET;
-    GPU3DS.currentRenderState.textureOffset = SGPU_STATE_UNSET;
+    GPU3DS.currentRenderState.textureOffset = TEX_OFFSET_UNSET;
     GPU3DS.currentRenderState.textureRepeat = SGPU_STATE_UNSET;
     
     // Set applied to same values so no spurious diffs occur before first frame
