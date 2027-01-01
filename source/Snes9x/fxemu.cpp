@@ -341,9 +341,7 @@ static uint8 fx_checkStartAddress()
     if(!(GSU.vCacheBaseReg & 1) && R15 >= GSU.vCacheBaseReg && R15 < (GSU.vCacheBaseReg+512U))
             return TRUE;
    
-    /*  Check if we're in an unused area */
-    if(GSU.vPrgBankReg < 0x40 && R15 < 0x8000)
-            return FALSE;
+    /* Check if we're in an unused area (banks 00-3f mirror the ROM below 0x8000) */
     if(GSU.vPrgBankReg >= 0x60 && GSU.vPrgBankReg <= 0x6f)
             return FALSE;
     if(GSU.vPrgBankReg >= 0x74)
