@@ -37,6 +37,25 @@ uint32 HDMARawPointers[8];	// Cart address space pointer
 
 
 
+// Returns how many bytes fit before endCycles (relative to the current line).
+// Only cuts DMAs too big for a whole VBlank, since our timing is not exact enough for smaller ones.
+static int S9xCutDMA(int count, int endCycles)
+{
+	int lastLine = Settings.PAL ? SNES_MAX_PAL_VCOUNTER : SNES_MAX_NTSC_VCOUNTER;
+	int vblankBytes = (lastLine - PPU.ScreenHeight - 1) * Settings.H_Max / SLOW_ONE_CYCLE;
+	if (count <= vblankBytes)
+		return count;
+
+	int fits = ((endCycles - CPU.Cycles) / SLOW_ONE_CYCLE) & ~1;
+	return fits <= 0 ? 0 : fits < count ? fits : count;
+}
+
+static int S9xCyclesUntilFrameEnd()
+{
+	int lastLine = Settings.PAL ? SNES_MAX_PAL_VCOUNTER : SNES_MAX_NTSC_VCOUNTER;
+	return (lastLine - CPU.V_Counter) * Settings.H_Max;
+}
+
 uint32 S9xComputeDMABasePointer(uint8 bank, uint16 address, uint8 **base, uint16 *p)
 {
 	// Checks if the source address points to SRAM,
@@ -107,7 +126,20 @@ void S9xDoDMA (uint8 Channel)
 		S9xUpdateAPUTimer();
 		goto update_address;
 	}
-    
+
+	// HDMA stops a DMA on the same channel.
+	// It starts at line 0, then runs in every HBlank.
+	if (CPU.V_Counter > PPU.ScreenHeight)
+	{
+		if (Memory.FillRAM[0x420c] & (1 << Channel))
+			count = S9xCutDMA(count, S9xCyclesUntilFrameEnd());
+	}
+	else if (IPPU.HDMA & (1 << Channel))
+		count = S9xCutDMA(count, Settings.HBlankStart + (CPU.Cycles >= Settings.HBlankStart ? Settings.H_Max : 0));
+
+	if (count == 0)
+		goto update_address;
+
 	// Can't disable FLUSH_REDRAW. Otherwise this causes Mickey & Donald 3 sprites
 	// to screw up!
 	//
@@ -331,6 +363,11 @@ void S9xDoDMA (uint8 Channel)
 		 * XXX: PPU->PPU transfers don't work).
 		 */
 
+		// Hardware ignores VRAM writes past the end of VBlank.
+		int dropped = 0;
+		if ((d->BAddress == 0x18 || d->BAddress == 0x19) && !PPU.ForcedBlanking && CPU.V_Counter > PPU.ScreenHeight)
+			dropped = count - S9xCutDMA(count, S9xCyclesUntilFrameEnd());
+
 		//reflects extra cycle used by DMA
 		CPU.Cycles += SLOW_ONE_CYCLE * (count+1);
 		S9xUpdateAPUTimer();
@@ -387,6 +424,10 @@ void S9xDoDMA (uint8 Channel)
 			if (inc < 0)
 				d->AAddress -= count;
 		}
+
+		count -= dropped;
+		if (count == 0)
+			goto update_address;
 
 		if (memmap != CMemory::MAP_HIROM_SRAM && memmap != CMemory::MAP_LOROM_SRAM)
 		{
