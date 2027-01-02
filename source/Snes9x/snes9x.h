@@ -326,7 +326,6 @@ struct SSettings{
     bool8  StarfoxHack;
     bool8  WinterGold;
     bool8  BS;  /* Japanese Satellite System games. */
-    bool8  DaffyDuck;
     uint8  APURAMInitialValue;
     bool8  SampleCatchup;
     bool8  JustifierMaster;
@@ -370,6 +369,8 @@ struct SSNESGameFixes
     int    PaletteCommitLine;       // -1      - default behavior: commit upon change but no flush redraw 
                                     // 0 - 240 - commit the palette at during HBLANK at specific a scan line.
     int    IRQCycleCount;           // Set the IRQCycleCount whenever an IRQ is triggered. Hack for Power Rangers Fighting Edition.
+    long   LineDrawPos;             // Cycle of the next line at which the two lines after an IRQ are drawn. 0 - at its start.
+                                    // Must not be a multiple of 4: those are H-timer positions.
 
     // Speed hacks on specific branch instructions.
     //

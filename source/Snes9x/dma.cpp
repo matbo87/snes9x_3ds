@@ -1110,7 +1110,8 @@ void S9xDoDMA (uint8 Channel)
 	S9xUpdateAPUTimer();
     //APU_EXECUTE ();
 #endif
-    while (CPU.Cycles > CPU.NextEvent)
+	// Stop at the end of the frame: S9xMainLoop runs the remaining lines in the next one
+    while (CPU.Cycles > CPU.NextEvent && !(CPU.Flags & SCAN_KEYS_FLAG))
 		S9xDoHBlankProcessing ();
 	S9xUpdateAPUTimer();
 

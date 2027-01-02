@@ -1684,7 +1684,8 @@ void S9xSetCPU (uint8 byte, uint16 Address)
 				PPU.HTimerEnabled = FALSE;
 				PPU.HTimerPosition = Settings.H_Max + 1;
 			}
-			if (!Settings.DaffyDuck)
+			// Rewriting $4200 must not drop a pending IRQ
+			if (!(byte & 0x30))
 				CLEAR_IRQ_SOURCE (PPU_V_BEAM_IRQ_SOURCE | PPU_H_BEAM_IRQ_SOURCE);
 
 			if ((byte & 0x80) && 

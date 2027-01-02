@@ -212,6 +212,13 @@ void S9xDoHBlankProcessingWithRegisters()
 		EXECUTE_ONE_OPCODE (SupportSA1) \
 	}
 
+// Run the lines left over from a DMA that passed the frame end
+static void S9xFinishDMALines()
+{
+	while (CPU.Cycles > CPU.NextEvent && !(CPU.Flags & SCAN_KEYS_FLAG))
+		S9xDoHBlankProcessing ();
+}
+
 // New Loop
 // The unrolled loop runs faster.
 void S9xMainLoop (void)
@@ -225,7 +232,12 @@ void S9xMainLoop (void)
 	// 
 	asm ("sub sp, sp, #32");				
 
+	S9xFinishDMALines();
 	CpuLoadFastRegisters();
+
+	// The DMA filled the whole frame
+	if (CPU.Flags & SCAN_KEYS_FLAG)
+		goto S9xMainLoop_EndFrame;
 	
 #ifdef OPCODE_REGISTERS
 	fastOpcodes = ICPU.S9xOpcodes;
@@ -289,7 +301,12 @@ void S9xMainLoopWithSA1 (void)
 	// 
 	asm ("sub sp, sp, #32");				
 
+	S9xFinishDMALines();
 	CpuLoadFastRegisters();
+
+	// The DMA filled the whole frame
+	if (CPU.Flags & SCAN_KEYS_FLAG)
+		goto S9xMainLoop_EndFrame;
 
     for (;;)
     {
@@ -334,8 +351,12 @@ S9xMainLoop_EndFrame:
 }
 
 
+// Line on which the last IRQ was raised
+static long lastIRQLine = -1;
+
 void S9xSetIRQ (uint32 source)
 {
+    lastIRQLine = CPU.V_Counter;
     CPU.IRQActive |= source;
     CPU.Flags |= IRQ_PENDING_FLAG;
 
@@ -368,8 +389,90 @@ void S9xClearIRQ (uint32 source)
 
 int debugFrameCounter = 0;
 
+static void S9xCommitDeferredRegisterWrites ()
+{
+	static const int addr[] = { 0x2c, 0x2d, 0x2e, 0x2f, 0x30, 0x31 };
+
+	// Optimization, for a small number of PPU registers,
+	// we will trigger the FLUSH_REDRAW here instead of
+	// us doing it when the register values change. This is
+	// because some games like FF3 and Ace o Nerae changes
+	// the registers multiple times in the same scanline,
+	// even though the end value is the same by the end of
+	// the scanline. But because they modify the registers,
+	// the rendering is forced to do a FLUSH_REDRAW.
+	//
+	// In this optimization, we simply defer the FLUSH_REDRAW
+	// until this point here and only when we determine that 
+	// at least one of the registers have changed from the
+	// value in the previous scanline.
+	//
+	if (SNESGameFixes.AceONeraeHack)
+	{
+		for (size_t i = 0; i < ARRAY_COUNT(addr); i++)
+		{
+			int a = addr[i];
+			if (IPPU.DeferredRegisterWrite[a] != 0xff00 &&
+				IPPU.DeferredRegisterWrite[a] != Memory.FillRAM[a + 0x2100])
+			{
+				//printf ("$21%02x = %02x, Window 2126-29: %02x %02x %02x %02x\n", a, IPPU.DeferredRegisterWrite[a], 
+				//	Memory.FillRAM[0x2126], Memory.FillRAM[0x2127], Memory.FillRAM[0x2128], Memory.FillRAM[0x2129]);
+
+				if (a == 0x31 &&
+					Memory.FillRAM[0x2126] == 0xFF && Memory.FillRAM[0x2127] == 0x00 &&
+					Memory.FillRAM[0x2128] == 0xFF && Memory.FillRAM[0x2129] == 0x00)
+				{
+					Memory.FillRAM[a + 0x2100] = IPPU.DeferredRegisterWrite[a];
+					continue;
+				}
+				DEBUG_FLUSH_REDRAW(a + 0x2100, IPPU.DeferredRegisterWrite[a]);
+				FLUSH_REDRAW();
+				Memory.FillRAM[a + 0x2100] = IPPU.DeferredRegisterWrite[a];
+			}
+			IPPU.DeferredRegisterWrite[a] = 0xff00;
+		}
+	}
+	else
+	{
+		for (size_t i = 0; i < ARRAY_COUNT(addr); i++)
+		{
+			int a = addr[i];
+			if (IPPU.DeferredRegisterWrite[a] != 0xff00 &&
+				IPPU.DeferredRegisterWrite[a] != Memory.FillRAM[a + 0x2100])
+			{
+				DEBUG_FLUSH_REDRAW(a + 0x2100, IPPU.DeferredRegisterWrite[a]);
+				FLUSH_REDRAW();
+				Memory.FillRAM[a + 0x2100] = IPPU.DeferredRegisterWrite[a];
+			}
+			IPPU.DeferredRegisterWrite[a] = 0xff00;
+		}
+	}
+}
+
+// Line waiting to be drawn at SNESGameFixes.LineDrawPos,
+// and the event position that CPU.NextEvent goes back to afterwards.
+static int  pendingLine = -1;
+static long pendingLineNextEvent = 0;
+
 void S9xDoHBlankProcessing ()
 {
+	if (pendingLine >= 0)
+	{
+		bool drawOnly = CPU.NextEvent == SNESGameFixes.LineDrawPos;
+		if (drawOnly)
+			CPU.NextEvent = pendingLineNextEvent;
+
+		if (CPU.Cycles >= SNESGameFixes.LineDrawPos)
+		{
+			S9xCommitDeferredRegisterWrites ();
+			RenderLine (pendingLine);
+			pendingLine = -1;
+		}
+
+		if (drawOnly && CPU.Cycles < CPU.NextEvent)
+			return;
+	}
+
 #ifdef CPU_SHUTDOWN
     CPU.WaitCounter++;
 #endif
@@ -389,62 +492,7 @@ void S9xDoHBlankProcessing ()
 			S9xUpdateAPUTimer();
 			//APU_EXECUTE();
 
-			static const int addr[] = { 0x2c, 0x2d, 0x2e, 0x2f, 0x30, 0x31 };
-
-			// Optimization, for a small number of PPU registers,
-			// we will trigger the FLUSH_REDRAW here instead of
-			// us doing it when the register values change. This is
-			// because some games like FF3 and Ace o Nerae changes
-			// the registers multiple times in the same scanline,
-			// even though the end value is the same by the end of
-			// the scanline. But because they modify the registers,
-			// the rendering is forced to do a FLUSH_REDRAW.
-			//
-			// In this optimization, we simply defer the FLUSH_REDRAW
-			// until this point here and only when we determine that 
-			// at least one of the registers have changed from the
-			// value in the previous scanline.
-			//
-			if (SNESGameFixes.AceONeraeHack)
-			{
-				for (size_t i = 0; i < ARRAY_COUNT(addr); i++)
-				{
-					int a = addr[i];
-					if (IPPU.DeferredRegisterWrite[a] != 0xff00 &&
-						IPPU.DeferredRegisterWrite[a] != Memory.FillRAM[a + 0x2100])
-					{
-						//printf ("$21%02x = %02x, Window 2126-29: %02x %02x %02x %02x\n", a, IPPU.DeferredRegisterWrite[a], 
-						//	Memory.FillRAM[0x2126], Memory.FillRAM[0x2127], Memory.FillRAM[0x2128], Memory.FillRAM[0x2129]);
-
-						if (a == 0x31 &&
-							Memory.FillRAM[0x2126] == 0xFF && Memory.FillRAM[0x2127] == 0x00 &&
-							Memory.FillRAM[0x2128] == 0xFF && Memory.FillRAM[0x2129] == 0x00)
-						{
-							Memory.FillRAM[a + 0x2100] = IPPU.DeferredRegisterWrite[a];
-							continue;
-						}
-						DEBUG_FLUSH_REDRAW(a + 0x2100, IPPU.DeferredRegisterWrite[a]);
-						FLUSH_REDRAW();
-						Memory.FillRAM[a + 0x2100] = IPPU.DeferredRegisterWrite[a];
-					}
-					IPPU.DeferredRegisterWrite[a] = 0xff00;
-				}
-			}
-			else
-			{
-				for (size_t i = 0; i < ARRAY_COUNT(addr); i++)
-				{
-					int a = addr[i];
-					if (IPPU.DeferredRegisterWrite[a] != 0xff00 &&
-						IPPU.DeferredRegisterWrite[a] != Memory.FillRAM[a + 0x2100])
-					{
-						DEBUG_FLUSH_REDRAW(a + 0x2100, IPPU.DeferredRegisterWrite[a]);
-						FLUSH_REDRAW();
-						Memory.FillRAM[a + 0x2100] = IPPU.DeferredRegisterWrite[a];
-					}
-					IPPU.DeferredRegisterWrite[a] = 0xff00;
-				}
-			}
+			S9xCommitDeferredRegisterWrites ();
 
 		#ifndef STORM
 			if (Settings.SoundSync)
@@ -544,7 +592,12 @@ void S9xDoHBlankProcessing ()
 			if (CPU.V_Counter >= FIRST_VISIBLE_LINE &&
 				CPU.V_Counter < PPU.ScreenHeight + FIRST_VISIBLE_LINE)
 			{
-				RenderLine (CPU.V_Counter - FIRST_VISIBLE_LINE);
+				// IRQ handlers often finish their register writes just after the line or the next one ends.
+				if (SNESGameFixes.LineDrawPos &&
+					(CPU.V_Counter == lastIRQLine + 1 || CPU.V_Counter == lastIRQLine + 2))
+					pendingLine = CPU.V_Counter - FIRST_VISIBLE_LINE;
+				else
+					RenderLine (CPU.V_Counter - FIRST_VISIBLE_LINE);
 			}
 			break;
 
@@ -560,5 +613,11 @@ void S9xDoHBlankProcessing ()
 
 	}
     S9xReschedule ();
+
+	if (pendingLine >= 0 && SNESGameFixes.LineDrawPos < CPU.NextEvent)
+	{
+		pendingLineNextEvent = CPU.NextEvent;
+		CPU.NextEvent = SNESGameFixes.LineDrawPos;
+	}
 }
 

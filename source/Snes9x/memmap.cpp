@@ -3319,6 +3319,9 @@ void CMemory::ApplyROMFixes ()
 		strcmp (ROMName, "NFL QUARTERBACK CLUB") == 0)
 		CPU.NMITriggerPoint = 3;
 
+	if (strcmp (ROMName, "APPLE SEED") == 0)
+		CPU.NMITriggerPoint = 2;
+
     if (strcmp (ROMName, "CACOMA KNIGHT") == 0)
 		CPU.NMITriggerPoint = 25;
 		
@@ -3406,10 +3409,6 @@ void CMemory::ApplyROMFixes ()
 	if((strcmp(ROMName, "LEGEND")==0&&!Settings.PAL)|| strcmp(ROMName, "King Arthurs World")==0)
 		SNESGameFixes.EchoOnlyOutput=TRUE;
 
-
-	    Settings.DaffyDuck = (strcmp (ROMName, "DAFFY DUCK: MARV MISS") == 0) ||
-		(strcmp (ROMName, "ROBOCOP VS THE TERMIN") == 0) ||
-		(strcmp (ROMName, "ROBOCOP VS TERMINATOR") == 0); //ROBOCOP VS THE TERMIN
 
 	//OAM hacks because we don't fully understand the
 	//behavior of the SNES.
@@ -3758,11 +3757,48 @@ void CMemory::ApplyROMFixes ()
 	// Specific patches for 3DS port.
 	//---------------------------------------------------
 
-	// Hack for Power Rangers Fighting Edition
-	//
+	// IRQ and HBlank timing, fixes flickering lines
 	SNESGameFixes.IRQCycleCount = 3;
-	if (strcmp (ROMName, "POWER RANGERS FIGHT") == 0)
+	if (strcmp (ROMName, "POWER RANGERS FIGHT") == 0 ||
+		strcmp (ROMName, "OUTLANDER") == 0)
 		SNESGameFixes.IRQCycleCount = 0;
+
+	if (strcmp (ROMName, "MAGICBOY") == 0)
+		SNESGameFixes.IRQCycleCount = 2;
+
+	if (strcmp (ROMName, "TOP GEAR") == 0 ||
+		strcmp (ROMName, "YOSHI'S ISLAND") == 0 ||
+		strcmp (ROMName, "YOSSY'S ISLAND") == 0)
+	{
+		SNESGameFixes.IRQCycleCount = 0;
+		Settings.HBlankStart = 1096;
+	}
+
+	if (strcmp (ROMName, "Sugoro Quest++") == 0)
+	{
+		SNESGameFixes.IRQCycleCount = 0;
+		Settings.HBlankStart = 1104;
+	}
+
+	if (strcmp (ROMName, "F-ZERO") == 0)
+	{
+		SNESGameFixes.IRQCycleCount = 0;
+		Settings.HBlankStart = 1136;	// needs at least 1120
+	}
+
+	// Upstream draws these games earlier
+	SNESGameFixes.LineDrawPos = 510;
+	if (strcmp (ROMName, "Sugoro Quest++") == 0 ||
+		strcmp (ROMName, "FIREPOWER 2000") == 0 ||
+		strcmp (ROMName, "SUPER SWIV") == 0 ||
+		strcmp (ROMName, "DERBY STALLION 98") == 0 ||
+		strcmp (ROMName, "AIR STRIKE PATROL") == 0 ||
+		strcmp (ROMName, "DESERT FIGHTER") == 0 ||
+		strcmp (ROMName, "FULL THROTTLE RACING") == 0 ||
+		strcmp (ROMName, "NHL '94") == 0 ||
+		strcmp (ROMName, "NHL PROHOCKEY'94") == 0 ||
+		(strcmp (ROMName, "ADVENTURES OF FRANKEN") == 0 && Settings.PAL))
+		SNESGameFixes.LineDrawPos = 0;
 
 	// Speed hacks (experimental)
 	// May load from a file in the future
