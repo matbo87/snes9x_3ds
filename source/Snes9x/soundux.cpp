@@ -194,18 +194,23 @@ STATIC inline uint8 *S9xGetSampleAddress (int sample_number)
 	return (IAPU.RAM + addr);
 }
 
-void S9xAPUSetEndOfSample (int i, Channel *ch)
+static void S9xSilenceVoice (int i, Channel *ch)
 {
 	ch->state = SOUND_SILENT;
 	ch->mode = MODE_NONE;
 	ch->out_sample = 0;
 	ch->xenvx = 0;
   if(!DoFakeMute) {
-	APU.DSP[APU_ENDX] |=   1 << i;
 	APU.DSP[APU_KON]  &= ~(1 << i);
 	APU.DSP[APU_KOFF] &= ~(1 << i);
 	APU.KeyedChannels &= ~(1 << i);
   }
+}
+
+void S9xAPUSetEndOfSample (int i, Channel *ch)
+{
+	S9xSilenceVoice (i, ch);
+	S9xAPUSetEndX (i);
 }
 
 #ifdef __DJGPP
@@ -1239,6 +1244,45 @@ int32 wave[SOUND_BUFFER_SIZE];
 int32 noise_index = 0;
 int32 noise_count = 0;
 
+// Silent voices still set ENDX at every end block, some drivers wait for it
+static void S9xAdvanceSilentVoice (int J, Channel *ch, int samples)
+{
+	ch->xsmp_count += ch->frequency * samples;
+	if (ch->xsmp_count < 0)
+		return;
+
+	int steps = ch->xsmp_count / FIXED_POINT + 1;
+	ch->xsmp_count -= steps * FIXED_POINT;
+	ch->sample_pointer += steps;
+
+	while (ch->sample_pointer >= SOUND_DECODE_LENGTH)
+	{
+		ch->sample_pointer -= SOUND_DECODE_LENGTH;
+
+		if (ch->last_block)
+		{
+			S9xAPUSetEndX (J);
+			ch->block_pointer = READ_WORD (S9xGetSampleAddress (ch->sample_number) + 2);
+		}
+
+		ch->block_pointer &= 0xffff;
+		ch->last_block = IAPU.RAM[ch->block_pointer] & 1;
+		ch->block_pointer += 9;
+	}
+}
+
+// The end block of a non-looping sample is never heard, playing it clicks.
+// ENDX still follows when the block is over
+static bool S9xSilenceAtEndBlock (int J, Channel *ch, int samplesLeft)
+{
+	if (!ch->last_block || ch->loop)
+		return false;
+
+	S9xSilenceVoice (J, ch);
+	S9xAdvanceSilentVoice (J, ch, samplesLeft);
+	return true;
+}
+
 inline void __attribute__((always_inline)) MixComputeEnvelopeAndSample(
 	int J, Channel *ch, int32 freq,
 	bool echo, bool env, bool mod1, bool mod2)
@@ -1249,6 +1293,8 @@ inline void __attribute__((always_inline)) MixComputeEnvelopeAndSample(
 		ch->needs_decode = FALSE;
 		ch->sample = ch->block[0];
 		ch->sample_pointer = 0;
+		if (S9xSilenceAtEndBlock (J, ch, 256))
+			return;
 	}
 
 	for (uint32 I = 0; I < (uint32) 512; I += 2)
@@ -1462,6 +1508,8 @@ inline void __attribute__((always_inline)) MixComputeEnvelopeAndSample(
 				}
 
 				DecodeBlockFast (ch);
+				if (S9xSilenceAtEndBlock (J, ch, (510 - I) >> 1))
+					return;
 			}
 
 			ch->sample = ch->block[ch->sample_pointer];
@@ -1594,7 +1642,13 @@ void MixStereo (int sample_count)
 			noise_count = SoundData.noise_count;
 		}
 
-		if (ch->state == SOUND_SILENT || /*last_block ||*/ !(so.sound_switch & (1 << J)))
+		if (ch->state == SOUND_SILENT)
+		{
+			S9xAdvanceSilentVoice (J, ch, sample_count >> 1);
+			continue;
+		}
+
+		if (/*last_block ||*/ !(so.sound_switch & (1 << J)))
 			continue;
 
 		bool mod1 = pitch_mod & (1 << J);

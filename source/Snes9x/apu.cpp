@@ -29,7 +29,6 @@ int spc_is_dumping_temp;
 uint8 spc_dump_dsp[0x100];
 
 // Keep at file scope so S9xResetAPU can clear it on ROM reset
-static uint8 DSPKeyOn;
 static uint8 DSPKeyOnPrev;
 
 extern int NoiseFreq [32];
@@ -141,7 +140,6 @@ void S9xResetAPU ()
     APU.DSP [APU_KON] = 0;
     APU.DSP [APU_FLG] = APU_MUTE | APU_ECHO_DISABLED;
     APU.KeyedChannels = 0;
-    DSPKeyOn = 0;
     DSPKeyOnPrev = 0;
 
 	for (int i = 0; i < 0x80; i++)
@@ -185,6 +183,13 @@ void S9xSetAPUDSPLater (uint8 byte)
 {
     uint8 reg = IAPU.RAM [0xf2];
 
+	// Not queued: a driver that polls ENDX would see the same flag several times
+	if (reg == APU_ENDX)
+	{
+		APU.DSP[APU_ENDX] = 0;
+		return;
+	}
+
 	int32 idx = IAPU.DSPWriteIndex;
 	IAPU.DSPWriteBuffer[idx].reg = reg;
 	IAPU.DSPWriteBuffer[idx].byte = byte;
@@ -217,7 +222,6 @@ void S9xSetAPUDSPLater (uint8 byte)
 
 void S9xSetAPUDSP (uint8 byte, uint8 reg)
 {
-	uint8 &KeyOn = DSPKeyOn;
 	uint8 &KeyOnPrev = DSPKeyOnPrev;
 	int pitch;
 
@@ -440,7 +444,11 @@ void S9xSetAPUDSP (uint8 byte, uint8 reg)
 						APU.DSP [APU_ENDX] &= ~mask;
 						S9xPlaySample (c);
 					}
-					else KeyOn|=mask;
+					else
+					{
+						// Starts once KOFF is cleared, which can be the very next write
+						KeyOnPrev|=mask;
+					}
 				}
 			}
 #ifdef DEBUGGER
@@ -724,9 +732,6 @@ void S9xSetAPUDSP (uint8 byte, uint8 reg)
 		break;
     }
 
-	KeyOnPrev|=KeyOn;
-	KeyOn=0;
-
     if (reg < 0x80)
 		APU.DSP [reg] = byte;
 }
@@ -891,7 +896,16 @@ uint8 S9xGetAPUDSP ()
 		case APU_ENVX + 0x50:
 		case APU_ENVX + 0x60:
 		case APU_ENVX + 0x70:
-			return (S9xGetEnvelopeHeight (reg >> 4));
+		{
+			// A fixed GAIN is known before the key-on is replayed.
+			// Reading 0 makes the driver drop the new voice
+			int voice = reg >> 4;
+			uint8 gain = IAPU.DSPCopy[APU_GAIN + (voice << 4)];
+			bool8 fixedVolume = !((IAPU.DSPCopy[APU_ADSR1 + (voice << 4)] | gain) & 0x80);
+			if (fixedVolume && S9xKeyOnPending (voice))
+				return (gain);
+			return (S9xGetEnvelopeHeight (voice));
+		}
 
 		case APU_ENDX:
 			// To fix speech in Magical Drop 2 6/11/00
