@@ -483,6 +483,7 @@ void S9xDoHBlankProcessing ()
 			if (IPPU.HDMA && CPU.V_Counter <= PPU.ScreenHeight)
 				IPPU.HDMA = S9xDoHDMA (IPPU.HDMA);
 
+			CPU.Cycles += SNESGameFixes.LineStallCycles;
 			break;
 
 		/*-----------------------------------------------------*/

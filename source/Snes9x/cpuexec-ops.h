@@ -5786,6 +5786,9 @@ static void Op58 (void)
 {
     ClearIRQ ();
 #ifndef SA1_OPCODES
+    // Take a held-off IRQ one instruction later, so CLI + RTI can't nest
+    if (CPU.IRQCycleCount == 0)
+        CPU.IRQCycleCount = 1;
     CPU_Cycles += ONE_CYCLE;
 #endif
 /*    CHECK_FOR_IRQ(); */

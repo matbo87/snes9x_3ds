@@ -3428,14 +3428,6 @@ void CMemory::ApplyROMFixes ()
     if (strcmp (ROMId, "AC6J") == 0)
 		SNESGameFixes.cuonpaFix = TRUE;
 		
-    if (strcmp (ROMName, "\xBD\xB0\xCA\xDF\xB0\xCC\xA7\xD0\xBD\xC0") == 0 ||  //Super Famista
-		strcmp (ROMName, "\xBD\xB0\xCA\xDF\xB0\xCC\xA7\xD0\xBD\xC0 2") == 0 || //Super Famista 2
-		strcmp (ROMName, "ZENKI TENCHIMEIDOU") == 0 ||
-		strcmp (ROMName, "GANBA LEAGUE") == 0)
-    {
-		SNESGameFixes.APU_OutPorts_ReturnValueFix = TRUE;
-    }
-
     if (strcmp (ROMName, "FURAI NO SIREN") == 0)
 		SNESGameFixes.SoundEnvelopeHeightReading2 = TRUE;
 
@@ -3460,13 +3452,7 @@ void CMemory::ApplyROMFixes ()
 	// End HDMA hacks
 //#endif
 
-	if(strcmp(ROMName, "ActRaiser-2 USA")==0)
-			Settings.H_Max = (SNES_CYCLES_PER_SCANLINE * 83) / 100;
 
-	
-    if (strcmp (ROMId, "ASRJ") == 0 && Settings.CyclesPercentage == 100)
-		// Street Racer
-		Settings.H_Max = (SNES_CYCLES_PER_SCANLINE * 95) / 100;
 
 	// Power Rangers Fight
     if (strncmp (ROMId, "A3R", 3) == 0 ||
@@ -3753,6 +3739,10 @@ void CMemory::ApplyROMFixes ()
     }
 	//BNE
 
+	// Skip a wait that can hang on level entry
+	if (strcmp (ROMName, "ActRaiser-2 USA") == 0)
+		RomPatch (0x2b0a7, 0xd0, 0x80);
+
 	//---------------------------------------------------
 	// Specific patches for 3DS port.
 	//---------------------------------------------------
@@ -3799,6 +3789,15 @@ void CMemory::ApplyROMFixes ()
 		strcmp (ROMName, "NHL PROHOCKEY'94") == 0 ||
 		(strcmp (ROMName, "ADVENTURES OF FRANKEN") == 0 && Settings.PAL))
 		SNESGameFixes.LineDrawPos = 0;
+
+	// Games that need the DRAM refresh (40 cycles per line)
+	if ((strcmp (ROMName, "FINAL FIGHT") == 0 && ROMRegion == 0) ||
+		strcmp (ROMName, "SUPER BLACK BASS") == 0 ||
+		strcmp (ROMName, "WICKED18") == 0)
+		SNESGameFixes.LineStallCycles = 40;
+
+	if (strcmp (ROMName, "ZENKI TENCHIMEIDOU") == 0)
+		SNESGameFixes.LineStallCycles = 72;	// 64 is not enough
 
 	// Speed hacks (experimental)
 	// May load from a file in the future

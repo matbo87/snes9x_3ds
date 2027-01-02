@@ -358,7 +358,6 @@ struct SSNESGameFixes
 {
     uint8 alienVSpredetorFix;
     uint8 cuonpaFix;
-    uint8 APU_OutPorts_ReturnValueFix;
     uint8 SoundEnvelopeHeightReading2;
     uint8 SRAMInitialValue;
     uint8 Uniracers;
@@ -371,6 +370,7 @@ struct SSNESGameFixes
     int    IRQCycleCount;           // Set the IRQCycleCount whenever an IRQ is triggered. Hack for Power Rangers Fighting Edition.
     long   LineDrawPos;             // Cycle of the next line at which the two lines after an IRQ are drawn. 0 - at its start.
                                     // Must not be a multiple of 4: those are H-timer positions.
+    int    LineStallCycles;         // CPU cycles lost on every line, stands in for the DRAM refresh. 0 - none.
 
     // Speed hacks on specific branch instructions.
     //

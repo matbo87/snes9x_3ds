@@ -1446,25 +1446,9 @@ uint8 S9xGetPPU (uint16 Address)
 	    IAPU.APUExecuting = Settings.APUEnabled;
 	    IAPU.WaitCounter++;
 #endif
-	    /*if (Settings.APUEnabled)
-	    {
-#ifdef CPU_SHUTDOWN
-//		CPU.WaitAddress = CPU.PCAtOpcodeStart;
-#endif	
-		if (SNESGameFixes.APU_OutPorts_ReturnValueFix &&
-		    Address >= 0x2140 && Address <= 0x2143 && !CPU.V_Counter)
-		{
-                    return (uint8)((Address & 1) ? ((rand() & 0xff00) >> 8) : 
-				   (rand() & 0xff));
-		}
-		else
-		{*/
-			S9xUpdateAPUTimer();
-			//APU_EXECUTE();
-		//}
+	    S9xUpdateAPUTimer();
 
-		return (APU.OutPorts [Address & 3]);
-	    //}
+	    return (APU.OutPorts [Address & 3]);
 /*
 	    switch (Settings.SoundSkipMethod)
 	    {
